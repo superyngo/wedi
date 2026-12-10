@@ -1,191 +1,29 @@
-# AGENTS.md - Guidelines for AI Coding Agents
+<!-- repo-guides template instructions v6 @4.0.0 -->
+# AGENTS — wedi
 
-This document provides guidelines for AI coding agents working on the **wedi** codebase - a cross-platform minimalist lightweight CLI text editor written in Rust.
+Start at [CONTEXT.md](CONTEXT.md). Guide: repo-guides 4.0.0, Profile: dev.
+Follow the conduct of that profile (`repo-guides` skill, references/profiles/dev.md).
+User-level instructions win a contradiction with this file, except for `conduct.no-destroy`,
+`conduct.no-secrets`, `conduct.backup-outside-git`, and `ops.remote-gate`: there the stricter applies.
 
-## Documentation
+## Pinned MUST rules
 
-Start at [`CONTEXT.md`](CONTEXT.md) — the documentation index. Architecture, crates, features,
-key bindings, and CLI flags live in [`docs/reference/`](docs/reference/README.md); this file holds
-conduct only and does not restate them. Open work is tracked in
-[`docs/plan/BACKLOG.md`](docs/plan/BACKLOG.md).
+- `conduct.record-now` — write findings, decisions, follow-ups to their file in the same turn.
+- `conduct.align-done` — state facts, unknowns, what done looks like and how it is checked; confirm understanding before execution (pure questions exempt).
+- `conduct.approve-change` — every change waits for explicit approval, except kinds listed under `## Authorized without asking`; an approved plan covers only its listed steps.
+- `conduct.scratch-not-evidence` — committed docs never cite gitignored scratch.
+- `conduct.no-destroy` — no permanent deletion unless the owner names it; trash or archive.
+- `conduct.verify-real` — claim done only after checking the real result, not an exit code.
+- `conduct.no-secrets` — no secret written or printed; never guess one; ask the owner.
+- `conduct.backup-outside-git` — back up anything git does not track before changing it.
+- `conduct.task-commit` — each task ends with its changelog entry, docs, and one commit before the next.
+- `conduct.service-inbox` — if the repo has or reads a service inbox, triage it at session start, before other work.
+- `dev.plan-before-code` — before writing code, present the plan (files, approach, checks) and wait for approval.
+- `dev.bugfix-report` — a bug fix starts with a diagnosis report that ends the turn and waits for approval; no fix is exempt.
 
-- A change to a key binding updates `src/help.rs`, `docs/reference/KEYMAP.md`, and the README list together.
-- A change to a CLI flag updates `docs/reference/CLI.md` and the README Usage section together.
-- New terms go into `docs/reference/glossary.md` in the same commit.
+## This repo
 
-## Build & Development Commands
-
-### Building
-```bash
-cargo build                    # Debug build
-cargo build --release          # Release build (optimized for size)
-cargo build --no-default-features  # Build without syntax highlighting
-```
-
-### Running
-```bash
-cargo run -- <file>            # Run with a file
-cargo run -- --help            # Show help
-cargo run -- --debug <file>    # Run with debug output
-```
-
-### Testing
-```bash
-cargo test                     # Run all tests
-cargo test --verbose           # Verbose test output
-cargo test <test_name>         # Run a single test by name
-cargo test --package wedi-core # Test specific crate
-cargo test --package wedi-core -- test_utf8_file_detection  # Single test in crate
-```
-
-### Linting & Formatting
-```bash
-cargo fmt                      # Format code
-cargo fmt -- --check           # Check formatting (CI mode)
-cargo clippy                   # Run linter
-cargo clippy -- -D warnings    # Treat warnings as errors (CI mode)
-```
-
-## Code Style Guidelines
-
-### Imports
-- Imports: `std` and external crates in one alphabetical block (rustfmt's order), then internal `crate::`/`super::` modules
-- Use `use crate::` for internal module imports
-- Prefer explicit imports over glob imports (`*`)
-- Re-export commonly used types in `lib.rs` for convenience
-
-```rust
-use anyhow::{Context, Result};
-use ropey::Rope;
-use std::path::{Path, PathBuf};
-
-use crate::buffer::RopeBuffer;
-use crate::debug_log;
-```
-
-### Naming Conventions
-- **Feature flags**: `kebab-case` (e.g., `syntax-highlighting`)
-
-### Error Handling
-- Use `anyhow::Result` for functions that can fail
-- Use `anyhow::Context` to add context to errors
-- Use `anyhow::bail!` for early returns with errors
-- Prefer `?` operator over explicit `match` for error propagation
-
-```rust
-fn load_file(path: &Path) -> Result<String> {
-    std::fs::read_to_string(path)
-        .context("Failed to read file")?
-}
-```
-
-### Documentation
-- Use Chinese (Traditional) for inline comments
-- Use English for public API documentation
-- Module-level docs use `//!` comments
-- Add `# Examples` section for complex public functions
-
-```rust
-//! wedi-core - 核心編輯器元件
-//!
-//! 提供文字緩衝區、游標管理、快捷鍵對映和語法高亮等基礎功能。
-```
-
-### Conditional Compilation
-- Use `#[cfg(feature = "...")]` for optional features
-- Use `cfg!(debug_assertions)` for debug-only code; never write to stdout/stderr while the TUI is up — log with `debug_log!` (writes to `wedi-debug.log` in the temp dir with `--debug`) or set a status-bar message
-- Platform-specific code uses `#[cfg(target_os = "...")]`
-
-```rust
-#[cfg(feature = "syntax-highlighting")]
-pub mod highlight;
-
-debug_log!("Loading file: {:?}", path);
-```
-
-### Type Patterns
-- Prefer explicit types over `impl Trait` in public APIs
-- Use `Option<T>` for optional values, never null-like patterns
-
-### Struct Design
-- Fields should be private by default
-- Use `pub(crate)` for internal visibility
-- Group related fields with comments
-- Use `#[allow(dead_code)]` sparingly, document why
-
-```rust
-pub struct Editor {
-    buffer: RopeBuffer,
-    cursor: Cursor,
-    // 語法高亮（可選功能）
-    #[cfg(feature = "syntax-highlighting")]
-    highlight_engine: Option<HighlightEngine>,
-}
-```
-
-## Testing Guidelines
-
-### Test Structure
-- Tests are inline within source files using `#[cfg(test)]` modules
-- Use `tempfile::TempDir` for file system tests
-- Test names follow `test_<what_is_tested>` pattern
-
-```rust
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tempfile::TempDir;
-
-    #[test]
-    fn test_utf8_file_detection() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("test.txt");
-        // ... test implementation
-    }
-}
-```
-
-## Adding a Feature
-
-Where each kind of change goes (core, flags, bindings, UI wiring) is in
-[ARCHITECTURE.md §Adding a feature](docs/reference/ARCHITECTURE.md#adding-a-feature). In the same
-commit, update `CHANGELOG.md` `[Unreleased]`, README, and the affected `docs/reference/` file.
-
-## Releasing
-
-1. Bump `[workspace.package] version` and the `wedi-core` dependency version in the root `Cargo.toml`.
-2. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [vX.Y.Z] - YYYY-MM-DD` and add a fresh `## [Unreleased]`.
-3. Commit, tag `vX.Y.Z`, push; `.github/workflows/release.yml` builds and publishes the GitHub Release.
-
-## Common Patterns
-
-### Debug Logging
-```rust
-use crate::debug_log;
-
-debug_log!("Starting wedi with file: {:?}", args.file);
-```
-
-### Cache Invalidation
-After modifying the buffer, call `self.view.invalidate_cache()` (or `invalidate_line()` when only one
-line changed). The syntax cache needs no call; how it invalidates itself is in
-[ARCHITECTURE.md §Flows](docs/reference/ARCHITECTURE.md#flows).
-
-### Selection Handling
-```rust
-if self.has_selection() {
-    self.delete_selection();
-}
-```
-
-## Performance Considerations
-
-- Avoid allocations in hot paths (rendering, key handling)
-- Use `invalidate_line()` over `invalidate_cache()` when possible
-
-## CI/CD Notes
-
-- CI (`.github/workflows/ci.yml`) runs on pushes and PRs to `main`: `cargo fmt -- --check` on Ubuntu, then on
-  Ubuntu, Windows and macOS `cargo clippy --workspace --all-targets -- -D warnings` (with and without
-  `--no-default-features`) and `cargo test --workspace`. Run the same commands locally before committing.
-- `release.yml` runs on `v*.*.*` tags.
+- Commands, code style, testing conventions, release steps and CI: [docs/reference/development.md](docs/reference/development.md). Architecture, key bindings and CLI flags: [docs/reference/](docs/reference/README.md).
+- Never write to stdout/stderr while the TUI is up (log with `debug_log!` or set a status-bar message), and run the CI commands locally before committing: [development.md](docs/reference/development.md).
+- A change to a key binding updates `src/help.rs`, [KEYMAP.md](docs/reference/KEYMAP.md), and the README list together.
+- A change to a CLI flag updates [CLI.md](docs/reference/CLI.md) and the README Usage section together.

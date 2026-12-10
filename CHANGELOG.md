@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2026-12-10
+
+### Changed
+- docs: adopt repo-guides 4.0.0, replacing the frozen repo-docs: `CONTEXT.md` gains the `Guide: repo-guides 4.0.0` line; `AGENTS.md` is rewritten as an index (instructions template v6) that pins every MUST conduct rule of core and the `dev` profile and keeps four repo rules (reference pointers; CI commands run locally and no stdout/stderr writes while the TUI is up; key-binding sync; CLI-flag sync); build, run, test, lint and release commands, code style, testing guidelines, the feature-placement pointer, common patterns, performance and CI notes move to `docs/reference/development.md`, indexed in `docs/reference/README.md`; the glossary line and the same-commit changelog line are dropped as covered by `docs.glossary` and `conduct.task-commit`; no `Overrides:` line, no new ADR; `CLAUDE.md` is the single line `@AGENTS.md` (unchanged)
+
 ### 2026-12-09
 
 ### Changed
