@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2026-12-19
+
+- docs: code audit re-check at `579df15` (unchanged since 2026-09-24's `4a76499`). B3–B21 fixes
+  all still hold (repro'd on the real binary). New findings, scheduled as BACKLOG B23–B31:
+  escape sequences from file content/names reach the terminal unfiltered (B25), the save path's
+  temp-file name is predictable and a planted symlink gets followed (B26), syntax highlighting
+  makes a single very long line take 3.5–3.9s per keystroke (B27), `dispatch_command` is an
+  849-line/cognitive-complexity-80 match that was never split despite the prior audit flagging it
+  (B23), workspace line coverage is 60.3% with `main.rs` and `dialog.rs` thin (B28), plus smaller
+  cleanup (B24, B29–B31). `docs/audit/2026-12-19-code-audit.md`;
+  `docs/audit/2026-12-19-code-audit/repro.sh` reruns every real-binary repro
+
 ### 2026-12-17
 
 - docs: re-pin to repo-guides 5.2.0 (5.1.2 nest-only, 5.1.3 work-only, 5.2.0 new SHOULDs conduct.sync-on-touch/conduct.backup-ledger — none apply here): no new MUST, no template change, instructions stays v7
