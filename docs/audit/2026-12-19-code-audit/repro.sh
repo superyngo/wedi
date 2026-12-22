@@ -1,7 +1,7 @@
 #!/bin/bash
-# Real-binary repros for docs/audit/2026-12-18-code-audit.md (R1–R6).
+# Real-binary repros for docs/audit/2026-12-19-code-audit.md (R1–R6).
 #
-# Usage: docs/audit/2026-12-18-code-audit/repro.sh [r1|r2|r3|r4|r5|r6|all]
+# Usage: docs/audit/2026-12-19-code-audit/repro.sh [r1|r2|r3|r4|r5|r6|all]
 # Needs: tmux, python3. Builds target/debug/wedi, target/release/wedi and
 # target/nohl/{debug,release}/wedi (--no-default-features) if missing.
 # Drives wedi only inside a private tmux server (-L wedirepro). Fixtures go to a
@@ -9,7 +9,7 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 T="tmux -L wedirepro"
-W=$(mktemp -d "${TMPDIR:-/tmp}/wedi-audit-2026-12-18.XXXX")
+W=$(mktemp -d "${TMPDIR:-/tmp}/wedi-audit-2026-12-19.XXXX")
 echo "fixtures: $W"
 
 build() {
@@ -47,7 +47,7 @@ r2() {
   session "cd '$W' && '$DBG' \"\$(ls | grep '^fn-')\""; title
 }
 
-# R3 (N2, N3, N5): save path.
+# R3 (N2; R3c is B32): save path.
 r3() {
   echo "== R3a writable file in a read-only directory"
   mkdir "$W/rodir"; printf 'orig\n' > "$W/rodir/f.txt"; chmod 555 "$W/rodir"
@@ -67,7 +67,7 @@ r3() {
   keys X C-s; status; echo "  file: $(cat "$W/ext.txt")"
 }
 
-# R4 (N6): form feed and U+2028 are line breaks to wedi, not to other tools.
+# R4 (no finding, behavior note): form feed and U+2028 are line breaks to wedi, not to other tools.
 r4() {
   echo "== R4 line-break semantics"
   printf 'one\fstill one\nline two\xe2\x80\xa8still two\nline three\n' > "$W/ff.c"
@@ -76,7 +76,7 @@ r4() {
   keys C-g 3 Enter; $T capture-pane -p | sed -n '1,5p'
 }
 
-# R5 (N7): one 1.18 MB minified line: first frame and one typed char.
+# R5 (N3): one 1.18 MB minified line: first frame and one typed char.
 r5() {
   echo "== R5 long-line highlighting cost (release builds)"
   python3 -c 'import sys; open(sys.argv[1],"w").write("var a=" + ",".join("{\"k%d\":\"v%d\"}" % (i, i) for i in range(60000)) + ";\n")' "$W/min.js"

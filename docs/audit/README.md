@@ -5,13 +5,14 @@ written, never rewritten. Current behavior lives in [`../reference/`](../referen
 
 ## In progress
 
-None.
+| Date | Document | Status |
+|---|---|---|
+| 2026-12-19 | [2026-12-19-code-audit.md](2026-12-19-code-audit.md) | In progress — see BACKLOG B22–B32 |
 
 ## Landed
 
 | Date | Document | Status |
 |---|---|---|
-| 2026-12-19 | [2026-12-19-code-audit.md](2026-12-19-code-audit.md) | In progress — B23–B31 open |
 | 2026-09-24 | [2026-09-24-code-audit.md](2026-09-24-code-audit.md) | Resolved (2026-09-24) |
 | 2026-09-24 | [2026-09-24-documentation-audit.md](2026-09-24-documentation-audit.md) | Resolved (2026-09-24) |
 

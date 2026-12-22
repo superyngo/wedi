@@ -1,5 +1,5 @@
 # Code audit (2026-12-19)
-Status: In progress — findings scheduled as BACKLOG B23–B31, none fixed yet
+Status: In progress — findings scheduled as BACKLOG B23–B32; corrected 2026-12-23 (see Corrections)
 
 Whole-codebase re-check at `579df15` (v0.10.1, unchanged since the 2026-09-24 audit's commit
 `4a76499` — no code has landed between the two). Builds on
@@ -7,7 +7,7 @@ Whole-codebase re-check at `579df15` (v0.10.1, unchanged since the 2026-09-24 au
 re-found, and the sweep goes deeper on security, test coverage, and dependency currency (B22, the
 only row that was still open). Evidence is file + symbol, never a line number, per this repo's
 convention. New findings are scheduled in [`../plan/BACKLOG.md`](../plan/BACKLOG.md) (rows
-B23–B31); this file stays frozen once they are addressed.
+B23–B32); this file stays frozen once they are addressed.
 
 ## Method
 
@@ -17,7 +17,7 @@ B23–B31); this file stays frozen once they are addressed.
   `cargo install`, not run through this repo's own tooling).
 - A subagent re-ran repros R1–R7 and B4/B6 from the 2026-09-24 record against `target/debug/wedi`
   under a private tmux server; I independently re-ran B12 (render leak) and the save-path repros it
-  didn't cover, plus new probes N1–N9 below. All commands are in
+  didn't cover, plus new probes N1–N9 below. The commands for the new findings and B12 are in
   [`2026-12-19-code-audit/repro.sh`](2026-12-19-code-audit/repro.sh), runnable as
   `docs/audit/2026-12-19-code-audit/repro.sh [r1|…|r6|all]`; it builds the binaries it needs and
   writes fixtures to a fresh `mktemp` directory it prints and never deletes.
@@ -27,7 +27,8 @@ B23–B31); this file stays frozen once they are addressed.
 
 ## Summary
 
-The architecture holds up: every fix from B3–B21 is still in place and still passes its repro. The
+The architecture holds up: every fix from B3–B21 is still in place, and every repro re-run passes
+(B19's empty-stderr check was not re-run). The
 one open housekeeping item (B22, dependency drift) is confirmed and detailed below. The new ground
 covered — security, coverage, and a second look at the "Resolved" cleanup items — surfaces a second
 cluster the first audit didn't reach:
@@ -39,29 +40,29 @@ cluster the first audit didn't reach:
    exact temp-file name after wedi starts gets followed on save, and an external change to the file
    between open and save is silently overwritten with no stat/mtime check.
 3. **Syntax highlighting cost is unbounded by line length.** One keystroke on a single 1.18 MB line
-   (one very long minified file) takes 3.5–3.9 s in both debug and release with highlighting on,
-   versus 0.13–0.44 s with it off — the editor is unusable on that input with the default build.
-2. **Two "Resolved" items from the last audit (F25, F34) were never given BACKLOG rows**, so they
+   (one very long minified file) takes 3.5 s in the release build with highlighting on (first frame
+   3.9 s), versus 0.1 s with it off (first frame 0.4 s) — the editor is unusable on that input with the default build.
+4. **Two "Resolved" items from the last audit (F25, F34) were never given BACKLOG rows**, so they
    were never tracked to completion; `dispatch_command` is still an 849-line, cognitive-complexity-80
    match (clippy pedantic confirms this is now worse, not better, than the 669 lines F25 measured).
-3. **Test coverage is 60% by line, workspace-wide**, with large gaps concentrated in exactly the
+5. **Test coverage is 60% by line, workspace-wide**, with large gaps concentrated in exactly the
    paths carrying the findings above: `src/main.rs` (0%), `dialog.rs` (46%), and over half of
    `dispatch_command`'s 46 match arms with zero coverage.
 
 | Priority | Count | Meaning |
 |---|---|---|
 | P0 | 0 | Crash or silent data corruption — none newly found; all prior P0s (F1–F5) still fixed |
-| P1 | 3 | Wrong or unsafe behavior in normal use (N1, N2, N3) |
-| P2 | 4 | Performance, coverage gaps, or structure inviting P0/P1 (N7, N8, B22, N4 traceability) |
-| P3 | 2 | Cleanup, dead weight, clarity (N5, N6, N9) |
+| P1 | 2 | Wrong or unsafe behavior in normal use (N1, N3) |
+| P2 | 3 | Hardening, coverage gaps, or structure inviting P0/P1 (N2, N4, N6) |
+| P3 | 4 | Cleanup, dead weight, clarity (N5 = B22, N7, N8, N9) |
 
 ## Fix verification (B3–B21)
 
-Every Done row B3–B21 still has its fix in the named file/symbol and its covering unit test(s), and
-every repro re-run (R1, R2, R3, R5×3, R6, R7, B4, B6-readonly, B6-symlink) reproduced the fixed
+Every Done row B3–B21 still has its fix in the named file/symbol. B19's empty-stderr check was not
+re-run. Every repro re-run (R1, R2, R3, R5×3, R6, R7, B4, B6-readonly, B6-symlink) reproduced the fixed
 behavior, not the original bug. Full table and commands: `docs/tmp/claude-scratch/2026-12-19-audit/verify/run.sh`
-and its `run.out`; B12 and the two B6 variants not in that run were independently re-checked here
-(R6 and R3a/R3b in `2026-12-19-code-audit/repro.sh`) and also pass — a +192 KiB RSS delta over 800
+and its `run.out`; B12 and one B6 variant not in that run were independently re-checked here
+(R6 and R3a in `2026-12-19-code-audit/repro.sh`) and also pass — a +192 KiB RSS delta over 800
 redraws, versus the pre-fix +7,664 KiB the 2026-09-24 record measured.
 
 ## P1 — wrong or unsafe behavior in normal use
@@ -89,7 +90,7 @@ redraws, versus the pre-fix +7,664 KiB the 2026-09-24 record measured.
   and in `file_display_path`/`display_path_of`; keep tab expansion (already handled) as the only
   exception. **Effort:** M.
 
-### N2 Save follows a symlink planted at the exact temp-file name after the file was opened
+### N2 (P2) Save follows a symlink planted at the exact temp-file name after the file was opened
 - **Where:** `crates/wedi-core/src/buffer/rope_buffer.rs` `write_atomic` derives the temp name as
   `.{name}.wedi-{pid}.tmp` — deterministic once the target path and the running process's PID are
   known (both visible to any other process on the machine, e.g. via `ps`) — and `fs::rename`s it
@@ -102,8 +103,8 @@ redraws, versus the pre-fix +7,664 KiB the 2026-09-24 record measured.
   external write with no warning, consistent with "last writer wins" but with no size/mtime check
   to surface the conflict (not a vulnerability by itself, but it compounds N2's predictable temp
   name — an attacker doesn't need a race, just to win once before the user's next `Ctrl+S`).
-- **Impact:** on a shared or multi-user machine, a local attacker who can predict or watch for the
-  PID (e.g. via `pgrep wedi`) can redirect a save to a file of their choosing between the user
+- **Impact:** a local attacker who can write to the document's own directory (for example a shared
+  or world-writable one) and watch for the PID (e.g. via `pgrep wedi`) can redirect a save to a file of their choosing between the user
   opening a file and saving it — no TOCTOU race window needed, since the symlink only has to exist
   at save time.
 - **Fix:** make the temp name unpredictable (e.g. include a random suffix, as `tempfile` already in
@@ -152,7 +153,7 @@ redraws, versus the pre-fix +7,664 KiB the 2026-09-24 record measured.
   line to that audit's frozen record saying so (the record is frozen, so this would need a
   correction note, not a rewrite). **Effort:** S (process fix, not code).
 
-### N5 Dependency drift confirmed (closes B22's question, does not resolve it)
+### N5 (P3) Dependency drift confirmed (closes B22's question, does not resolve it)
 - **Where:** `Cargo.toml`, `crates/wedi-core/Cargo.toml`.
 - **Evidence:** `cargo search`/crates.io current versions vs `Cargo.lock`: crossterm 0.27 → 0.29,
   `unicode-width` 0.1.14 → 0.2.3, `ropey` 1.6.1 → 2.0.0-beta.1 (pre-release, likely not a target),
@@ -202,7 +203,7 @@ redraws, versus the pre-fix +7,664 KiB the 2026-09-24 record measured.
   `wedi` library crate (check crates.io reverse dependencies before removing, since `wedi-core` is
   published separately and intentionally). **Effort:** S.
 
-### N8 `cargo audit` flags one unsound and one unmaintained advisory, both via indirect dependencies
+### N8 `cargo audit` flags two unsound and one unmaintained advisory
 - **Where:** `Cargo.lock`. `cargo audit` (full output in
   `docs/tmp/claude-scratch/2026-12-19-audit/` — see the baseline run in this session) reports:
   `RUSTSEC-2025-0141` (`bincode` 1.3.3, unmaintained; pulled in only by `syntect`/`wedi-core`'s own
@@ -214,9 +215,8 @@ redraws, versus the pre-fix +7,664 KiB the 2026-09-24 record measured.
 - **Impact:** low as used today (no code path hits the unsound APIs), but `bincode` 1.x is
   unmaintained and in the shipped binary's dependency tree, and `anyhow` has an available patched
   version.
-- **Fix:** bump `anyhow` past the patched version when one exists (check `cargo audit` again closer
-  to the fix); evaluate whether `syntect`'s newer versions drop `bincode` 1.x; no action needed for
-  `rustix` beyond the `tempfile` bump B22 would already cover transitively. **Effort:** S.
+- **Fix:** update `anyhow` (patched from 1.0.103) and `rustix` (patched from 1.1.6) in `Cargo.lock`;
+  `bincode` 1.x stays, since both `syntect` and `wedi-core` use it to read data embedded in the binary. **Effort:** S.
 
 ### N9 Embedded `syntaxes.bin` provenance is documented, but not verified against upstream
 - **Where:** `crates/wedi-core/assets/syntaxes.bin` (1,006,290 bytes) is attributed in `README.md`
@@ -229,6 +229,17 @@ redraws, versus the pre-fix +7,664 KiB the 2026-09-24 record measured.
 - **Fix:** record the bat commit/tag the blob came from (even a comment in
   `crates/wedi-core/assets/` or `ARCHITECTURE.md`) so a future update is traceable; not urgent.
   **Effort:** S.
+
+## Corrections (2026-12-23)
+
+Made while planning the fixes; the text above already includes them.
+
+- N2 was rated P1; it needs write access to the document's directory, so it is P2.
+- N3 blamed layout as well as highlighting and gave 3.5–3.9 s per keystroke. 3.9 s is the first
+  frame. Layout is not the cause: without highlighting the same key takes 0.1 s.
+- N8 said no patched `anyhow` existed; it did.
+- R3c (saving silently overwrites a file changed on disk since opening) had no BACKLOG row: B32.
+- The Summary numbering, the priority table and the claims about what was re-verified were wrong.
 
 ## Positive notes (carried forward, still true)
 
