@@ -17,8 +17,14 @@ impl ClipboardManager {
         #[cfg(windows)]
         {
             use std::ptr;
-            use winapi::um::winbase::*;
-            use winapi::um::winuser::*;
+            use windows_sys::Win32::Foundation::GlobalFree;
+            use windows_sys::Win32::System::DataExchange::{
+                CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+            };
+            use windows_sys::Win32::System::Memory::{
+                GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+            };
+            use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 
             unsafe {
                 if OpenClipboard(ptr::null_mut()) == 0 {
@@ -50,7 +56,7 @@ impl ClipboardManager {
                 GlobalUnlock(h_mem);
 
                 // 成功時記憶體歸系統所有；失敗時需自行釋放
-                if SetClipboardData(CF_UNICODETEXT, h_mem).is_null() {
+                if SetClipboardData(u32::from(CF_UNICODETEXT), h_mem).is_null() {
                     GlobalFree(h_mem);
                     CloseClipboard();
                     return Err(anyhow!("SetClipboardData failed"));
@@ -77,14 +83,17 @@ impl ClipboardManager {
         #[cfg(windows)]
         {
             use std::ptr;
-            use winapi::um::winbase::*;
-            use winapi::um::winuser::*;
+            use windows_sys::Win32::System::DataExchange::{
+                CloseClipboard, GetClipboardData, OpenClipboard,
+            };
+            use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+            use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 
             unsafe {
                 if OpenClipboard(ptr::null_mut()) == 0 {
                     return Err(anyhow!("OpenClipboard failed"));
                 }
-                let handle = GetClipboardData(CF_UNICODETEXT);
+                let handle = GetClipboardData(u32::from(CF_UNICODETEXT));
 
                 if handle.is_null() {
                     CloseClipboard();

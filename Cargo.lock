@@ -765,7 +765,6 @@ dependencies = [
  "predicates",
  "tempfile",
  "wedi-core",
- "winapi",
 ]
 
 [[package]]
@@ -781,7 +780,7 @@ dependencies = [
  "syntect",
  "tempfile",
  "unicode-width",
- "winapi",
+ "windows-sys",
 ]
 
 [[package]]

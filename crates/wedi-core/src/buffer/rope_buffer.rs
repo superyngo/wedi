@@ -61,8 +61,8 @@ impl RopeBuffer {
 
         #[cfg(target_os = "windows")]
         {
-            use winapi::um::consoleapi::{GetConsoleCP, GetConsoleOutputCP};
-            use winapi::um::winnls::GetACP;
+            use windows_sys::Win32::Globalization::GetACP;
+            use windows_sys::Win32::System::Console::{GetConsoleCP, GetConsoleOutputCP};
 
             // 檢查多個代碼頁來源
             let console_input_cp = unsafe { GetConsoleCP() };
