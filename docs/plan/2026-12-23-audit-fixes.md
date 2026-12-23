@@ -1,5 +1,5 @@
 # Fix plan for the 2026-12-19 audit (B22–B32)
-Status: In progress — steps 0–4 and 2b landed 2026-12-23; steps 5–9 not approved yet
+Status: Done — all steps landed 2026-12-23. New bugs found on the way (B33, B34) are in BACKLOG, not in this plan
 
 Covers every open row in [BACKLOG.md](BACKLOG.md). Findings:
 [`../audit/2026-12-19-code-audit.md`](../audit/2026-12-19-code-audit.md). Each step is one commit
@@ -132,7 +132,8 @@ Release build, time from key to screen update:
 
 - **B29:** crates.io lists no reverse dependencies for `wedi`. Remove `src/lib.rs`; note it in the
   CHANGELOG, since it is technically public API.
-- **B31:** the file was added on 2026-01-12 (`982fdc1`). Compare its hash with bat releases before
+- **B31:** the file was added on 2026-01-12 (`982fdc1`; result: really 2025-11-27, `21a09aa`, and
+  it matches bat `v0.26.0`). Compare its hash with bat releases before
   that date. If none matches, record "origin version unknown" rather than guess.
 
 ## Step 9 — B22
