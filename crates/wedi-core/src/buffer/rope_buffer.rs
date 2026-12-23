@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use ropey::{Rope, RopeSlice};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use super::history::{Action, History};
 use super::EncodingConfig;
@@ -19,7 +20,11 @@ pub struct RopeBuffer {
     save_encoding: &'static encoding_rs::Encoding, // 存檔編碼
     bom: bool,                   // 原檔是否帶 BOM（存檔時保留）
     lossy: bool,                 // 讀檔解碼時有無效位元組被替換為 U+FFFD
+    disk: DiskStamp,             // 載入或存檔當下磁碟檔案的狀態（偵測外部修改）
 }
+
+/// Size and modification time of a file, `None` if it does not exist.
+type DiskStamp = Option<(u64, Option<SystemTime>)>;
 
 impl RopeBuffer {
     pub fn new() -> Self {
@@ -43,6 +48,7 @@ impl RopeBuffer {
             save_encoding: system_enc,
             bom: false,
             lossy: false,
+            disk: None,
         }
     }
 
@@ -207,6 +213,8 @@ impl RopeBuffer {
     }
 
     pub fn from_file_with_encoding(path: &Path, encoding_config: &EncodingConfig) -> Result<Self> {
+        // 先記錄磁碟狀態再讀取：讀取途中的外部修改也會被偵測到
+        let disk = disk_stamp(path);
         // 如果文件存在，讀取內容；否則創建空緩衝區
         let (rope, detected_encoding, modified, bom, lossy) = if path.exists() {
             let bytes = fs::read(path)
@@ -310,6 +318,7 @@ impl RopeBuffer {
             save_encoding,
             bom,
             lossy,
+            disk,
         })
     }
 
@@ -476,6 +485,7 @@ impl RopeBuffer {
             self.modified = false;
             self.saved_id = self.history.top_id();
             self.lossy = false; // 檔案已改寫，不再與原位元組不一致
+            self.disk = disk_stamp(path);
             self.display_path = display_path_of(path); // 新檔首次存檔後才能 canonicalize
 
             crate::debug_log!(
@@ -539,7 +549,15 @@ impl RopeBuffer {
         self.saved_id = self.history.top_id();
         self.file_path = Some(path.to_path_buf());
         self.display_path = display_path_of(path);
+        self.disk = disk_stamp(path);
         Ok(())
+    }
+
+    /// Whether the file was changed, created or deleted by someone else since it was loaded or saved.
+    pub fn changed_on_disk(&self) -> bool {
+        self.file_path
+            .as_deref()
+            .is_some_and(|path| disk_stamp(path) != self.disk)
     }
 
     pub fn is_modified(&self) -> bool {
@@ -706,6 +724,7 @@ impl RopeBuffer {
             self.save_encoding = new_buffer.save_encoding;
             self.bom = new_buffer.bom;
             self.lossy = new_buffer.lossy;
+            self.disk = new_buffer.disk;
             self.modified = false;
             self.history.clear(); // 清除 undo/redo 歷史
             self.saved_id = 0;
@@ -811,6 +830,11 @@ fn create_temp(names: impl Iterator<Item = PathBuf>, private: bool) -> Result<(f
         }
     }
     anyhow::bail!("Failed to create temp file: every name tried already exists")
+}
+
+fn disk_stamp(path: &Path) -> DiskStamp {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
 }
 
 /// 顯示用路徑：優先 canonicalize 取得標準絕對路徑，失敗（檔案尚不存在）則用原路徑

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-23
 
+- fix: warn before saving over a file changed on disk; press Ctrl+S again to save anyway (B32)
 - fix: save through a temp file nobody else can prepare or read. A symlink planted at the temp file's name
   redirected the save into another file, and a private file's content was briefly readable by others (B26)
 - fix: show control characters as symbols instead of sending them to the terminal. Opening a file could change

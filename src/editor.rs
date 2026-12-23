@@ -30,8 +30,8 @@ pub struct Editor {
     selection: Option<Selection>,
     selection_mode: bool, // F1 選擇模式開關
     message: Option<String>,
-    quit_pending: bool,     // 有未存修改時已按過一次 Ctrl+Q
-    lossy_save_armed: bool, // 解碼有損的檔案：第一次 Ctrl+S 僅警告，再按一次才存檔
+    quit_pending: bool,         // 有未存修改時已按過一次 Ctrl+Q
+    save_armed: Option<String>, // 已顯示的存檔警告；緊接著再按一次 Ctrl+S 才存檔
     debug_mode: bool,
 
     // 語法高亮（可選功能）
@@ -49,6 +49,18 @@ fn lossy_warning(buffer: &RopeBuffer) -> String {
         "Invalid {} bytes shown as \u{FFFD}; saving loses them (Ctrl+E: encoding).",
         buffer.read_encoding().name()
     )
+}
+
+/// 存檔會遺失資料時的警告：檔案被其他程式改過，或解碼有損
+fn save_warning(buffer: &RopeBuffer) -> Option<String> {
+    let changed = buffer
+        .changed_on_disk()
+        .then(|| "File changed on disk.".to_string());
+    let lossy = buffer.is_lossy().then(|| lossy_warning(buffer));
+    match (changed, lossy) {
+        (Some(changed), Some(lossy)) => Some(format!("{changed} {lossy}")),
+        (changed, lossy) => changed.or(lossy),
+    }
 }
 
 impl Editor {
@@ -189,7 +201,7 @@ impl Editor {
             selection_mode: false, // 預設關閉選擇模式
             message,
             quit_pending: false,
-            lossy_save_armed: false,
+            save_armed: None,
             debug_mode,
 
             #[cfg(feature = "syntax-highlighting")]
@@ -293,7 +305,7 @@ impl Editor {
             self.quit_pending = false;
         }
         if !matches!(command, Command::Save) {
-            self.lossy_save_armed = false;
+            self.save_armed = None;
         }
 
         // 修改緩衝區的命令會使搜尋匹配位置失效：先退出搜尋模式（保留查詢字串）
@@ -655,15 +667,16 @@ impl Editor {
 
             // 文件操作
             Command::Save => {
-                if self.buffer.is_lossy() && !self.lossy_save_armed {
-                    self.lossy_save_armed = true;
-                    self.message = Some(format!(
-                        "{} Ctrl+S again: save anyway",
-                        lossy_warning(&self.buffer)
-                    ));
+                let warning = save_warning(&self.buffer);
+                if warning.is_some() && self.save_armed != warning {
+                    self.message = warning
+                        .as_ref()
+                        .map(|w| format!("{w} Ctrl+S again: save anyway"));
+                    self.save_armed = warning;
                 } else if let Err(e) = self.buffer.save() {
                     self.message = Some(format!("Save failed: {}", e));
                 } else {
+                    self.save_armed = None;
                     self.message = Some("File saved".to_string());
                 }
             }
@@ -1580,6 +1593,62 @@ mod tests {
             std::fs::read(dir.path().join("bad2.txt")).unwrap(),
             b"a\xff\n"
         );
+    }
+
+    #[test]
+    fn test_save_warns_when_file_changed_on_disk() {
+        // B32：開檔後被其他程式改過，第一次 Ctrl+S 只警告
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", b"v1\n");
+        let path = dir.path().join("a.txt");
+        let read = || std::fs::read_to_string(&path).unwrap();
+
+        // 沒有外部修改：連續存檔都不警告
+        run(&mut editor, vec![Command::Insert('x'), Command::Save]);
+        assert_eq!(editor.message.as_deref(), Some("File saved"));
+        run(&mut editor, vec![Command::Insert('y'), Command::Save]);
+        assert_eq!(read(), "xyv1\n");
+
+        std::fs::write(&path, "someone else\n").unwrap();
+        run(&mut editor, vec![Command::Save]);
+        assert!(editor
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("changed on disk"));
+        assert_eq!(read(), "someone else\n");
+        // 中間夾其他命令則重新要求確認
+        run(&mut editor, vec![Command::MoveEnd, Command::Save]);
+        assert_eq!(read(), "someone else\n");
+        run(&mut editor, vec![Command::Save]);
+        assert_eq!(read(), "xyv1\n");
+
+        // 確認只對這一次有效：存檔後立刻又被改，仍要再警告
+        std::fs::write(&path, "changed again\n").unwrap();
+        run(&mut editor, vec![Command::Save]);
+        assert_eq!(read(), "changed again\n");
+
+        // 被刪除也算外部修改
+        run(&mut editor, vec![Command::Save]);
+        std::fs::remove_file(&path).unwrap();
+        run(&mut editor, vec![Command::Save]);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn test_save_warns_when_new_file_was_created_by_someone_else() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "new.txt", b"");
+        let path = dir.path().join("new.txt");
+        std::fs::remove_file(&path).unwrap();
+        let config = EncodingConfig {
+            read_encoding: None,
+            save_encoding: None,
+        };
+        editor.buffer = RopeBuffer::from_file_with_encoding(&path, &config).unwrap();
+        std::fs::write(&path, "theirs\n").unwrap();
+        run(&mut editor, vec![Command::Insert('x'), Command::Save]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "theirs\n");
     }
 
     #[test]

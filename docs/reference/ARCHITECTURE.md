@@ -81,6 +81,8 @@ reload) records the first changed row; `Editor::get_highlighted_lines` takes it
 **Save.** `RopeBuffer` encodes the rope with the save encoding (`encoding_rs`). `write_atomic`
 writes a new temp file beside the target, copies the target's permissions, and renames it over the
 target. The temp file is created exclusively, so an existing path or symlink is never opened.
+The buffer remembers the file's size and modification time from the last load or save; if they
+differ at Ctrl+S (`changed_on_disk`), or decoding was lossy, the first press only warns.
 
 ## Adding a feature
 

@@ -65,6 +65,7 @@ r3() {
   printf 'v1\n' > "$W/ext.txt"; session "$DBG $W/ext.txt" 120
   printf 'v2 written by another program\n' > "$W/ext.txt"
   keys X C-s; status; echo "  file: $(cat "$W/ext.txt")"
+  keys C-s; echo "  after a second Ctrl+S:"; status; echo "  file: $(cat "$W/ext.txt")"
 }
 
 # R4 (no finding, behavior note): form feed and U+2028 are line breaks to wedi, not to other tools.
