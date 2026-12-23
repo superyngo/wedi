@@ -60,6 +60,28 @@ pub fn display_width(ch: char) -> usize {
     }
 }
 
+/// Append `ch` as it may be shown on the terminal, [`display_width`] columns wide.
+///
+/// Tabs become spaces. Control characters become visible symbols (`ESC` -> `␛`), because the
+/// terminal would run them as commands: file content could set its title or its clipboard.
+/// Everything printed from a file, a path or a message goes through here.
+pub fn push_visible(out: &mut String, ch: char) {
+    match ch {
+        '\t' => out.extend(std::iter::repeat_n(' ', crate::view::TAB_WIDTH)),
+        '\0'..='\x1f' => out.push(char::from_u32(0x2400 + ch as u32).unwrap_or('\u{FFFD}')),
+        '\x7f' => out.push('\u{2421}'),
+        '\u{80}'..='\u{9f}' => out.push('\u{FFFD}'),
+        _ => out.push(ch),
+    }
+}
+
+/// [`push_visible`] over a string.
+pub fn visible_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    s.chars().for_each(|ch| push_visible(&mut out, ch));
+    out
+}
+
 /// Sum of [`display_width`] over a string.
 pub fn visual_width(s: &str) -> usize {
     s.chars().map(display_width).sum()
@@ -77,5 +99,19 @@ mod tests {
         assert_eq!(display_width('\t'), 4);
         assert_eq!(display_width('\u{7}'), 1);
         assert_eq!(visual_width("a\t中"), 7);
+    }
+
+    #[test]
+    fn test_control_chars_become_visible_with_the_same_width() {
+        // B25：控制字元不可原樣送到終端，且替換後寬度不變（版面與游標不位移）
+        for ch in ('\0'..='\u{a0}').chain(['中', '\u{202e}']) {
+            let shown = visible_text(&ch.to_string());
+            assert!(!shown.chars().any(char::is_control), "{ch:?}");
+            assert_eq!(visual_width(&shown), display_width(ch), "{ch:?}");
+        }
+        assert_eq!(
+            visible_text("a\x1b]2;x\x07\t\x7f\u{9b}中"),
+            "a␛]2;x␇    ␡\u{FFFD}中"
+        );
     }
 }

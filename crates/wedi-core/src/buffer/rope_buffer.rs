@@ -973,6 +973,13 @@ mod tests {
     }
 
     #[test]
+    fn test_control_chars_are_saved_unchanged() {
+        // B25：控制字元只在顯示時替換，存檔內容不變
+        let bytes = b"a\x1b]2;x\x07\x0cb\x7f\n";
+        assert_eq!(round_trip(bytes), bytes);
+    }
+
+    #[test]
     fn test_unmappable_char_fails_save() {
         // 稽核 P3：GBK 無法表示的 emoji 曾被寫成 &#128512;
         let temp_dir = TempDir::new().unwrap();

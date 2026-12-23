@@ -10,7 +10,7 @@ use crossterm::{
 };
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use wedi_core::utils::{display_width, visual_width};
+use wedi_core::utils::{display_width, push_visible, visual_width};
 
 // 對話框期間發生過視窗大小改變（事件已被對話框取走，編輯器需自行同步尺寸）
 static RESIZED: AtomicBool = AtomicBool::new(false);
@@ -169,7 +169,7 @@ fn truncate_to_width(s: &str, max_width: usize) -> (String, usize) {
         if width + w > max_width {
             break;
         }
-        result.push(ch);
+        push_visible(&mut result, ch);
         width += w;
     }
     (result, width)
@@ -507,6 +507,15 @@ pub fn confirm(message: &str, terminal_size: (u16, u16)) -> Result<bool> {
 mod tests {
     use super::*;
     use crossterm::event::KeyModifiers;
+
+    #[test]
+    fn test_dialog_text_has_no_control_chars() {
+        // B25：貼進提示框的控制字元不可原樣送到終端
+        assert_eq!(
+            truncate_to_width("a\x1b]2;x\x07\tb", 80),
+            ("a␛]2;x␇    b".to_string(), 12)
+        );
+    }
 
     #[test]
     fn truncate_cjk_at_boundary_does_not_panic() {

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-23
 
+- fix: show control characters as symbols instead of sending them to the terminal. Opening a file could change
+  the terminal's title or write its clipboard, through its content or its name (B25)
 - docs: fix plan for the 2026-12-19 audit (`docs/plan/2026-12-23-audit-fixes.md`) and corrections to
   the audit record: B26 is P2, B27 is 3.5 s per keystroke and comes from highlighting only, B30's
   patched versions exist, and saving over an outside change gets its own row (B32)

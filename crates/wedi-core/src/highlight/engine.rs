@@ -7,6 +7,7 @@
 //! - Token 層級過濾換行符（避免 Linux 終端殘影問題）
 //! - 優化 ANSI 碼生成（只在顏色變化時輸出，減少輸出大小）
 
+use crate::utils::visible_text;
 use anyhow::{Context, Result};
 use once_cell::sync::Lazy;
 use std::fmt::Write;
@@ -277,8 +278,8 @@ impl LineHighlighter {
             Err(e) => {
                 // 降級為純文字，不影響編輯器運作
                 crate::debug_log!("warning: Syntax highlighting failed: {}", e);
-                // 過濾換行符，Tab 展開與 View 一致
-                expand_tabs(&strip_line_endings(line)).into_owned()
+                // 過濾換行符，Tab 與控制字元的顯示與 View 一致
+                visible_text(&strip_line_endings(line))
             }
         }
     }
@@ -316,8 +317,8 @@ impl LineHighlighter {
                 last_color = Some(fg);
             }
 
-            // Tab 展開為 TAB_WIDTH 個空格，與 View 的版面計算一致（原始 \t 會被終端展開到 8 欄）
-            output.push_str(&expand_tabs(&clean));
+            // Tab 展開為空格、控制字元換成可見符號，與 View 的版面計算一致
+            output.push_str(&visible_text(&clean));
         }
 
         // 只在有輸出色碼時才需要 reset
@@ -326,16 +327,6 @@ impl LineHighlighter {
         }
 
         output
-    }
-}
-
-/// 將 Tab 展開為 TAB_WIDTH 個空格（與 View 的 expand_tabs_and_build_map 一致）
-fn expand_tabs(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.contains('\t') {
-        text.replace('\t', &" ".repeat(crate::view::TAB_WIDTH))
-            .into()
-    } else {
-        text.into()
     }
 }
 
@@ -467,6 +458,24 @@ mod tests {
             }
         }
         assert_eq!(plain, "    foo := 1");
+    }
+
+    #[test]
+    fn test_only_own_color_codes_reach_the_terminal() {
+        // B25：檔案內容中的 OSC 序列不可混進高亮輸出
+        let mut engine = HighlightEngine::new(None, true).unwrap();
+        engine.set_file(Some(Path::new("t.rs")));
+        let mut highlighter = engine.create_highlighter().unwrap();
+        let out = highlighter.highlight_line("let a = \"\x1b]52;c;eA==\x07\u{9d}\"; // \x1b[2J\n");
+        for (i, _) in out.match_indices('\x1b') {
+            let code = out[i..].split_inclusive('m').next().unwrap();
+            assert!(
+                code == "\x1b[0m" || code.starts_with("\x1b[38;2;"),
+                "{code:?}"
+            );
+        }
+        assert!(!out.contains(['\x07', '\u{9d}']));
+        assert!(out.contains("␛]52;c;eA==␇"));
     }
 
     #[test]

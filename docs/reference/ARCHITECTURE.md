@@ -67,6 +67,10 @@ affected layout and highlight caches.
 previous group until a new word starts. Each group has an id; the save point records the top id, and
 Undo/Redo clear `[modified]` when they return to it. A new edit clears the redo stack.
 
+**Terminal safety.** Everything printed from a file, path, message or prompt goes through
+`utils::push_visible`: tabs become spaces, control characters become symbols (`ESC` → `␛`), so
+content can't run terminal commands. Only the display changes; the buffer keeps the bytes.
+
 **Syntax highlighting.** `HighlightCache::highlight_rows` saves the syntect parser state
 (`LineState`) every `CHECKPOINT_INTERVAL` (64) lines and resumes from the nearest checkpoint above
 the viewport, so multi-line comments and strings are right at any scroll position. Highlighted lines

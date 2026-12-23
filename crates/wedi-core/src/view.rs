@@ -3,7 +3,7 @@ use crate::cursor::Cursor;
 use crate::terminal::Terminal;
 #[cfg(feature = "syntax-highlighting")]
 use crate::utils::slice_ansi_text;
-use crate::utils::{display_width, visual_width};
+use crate::utils::{display_width, push_visible, visible_text, visual_width};
 use anyhow::Result;
 use crossterm::{
     cursor, queue,
@@ -65,15 +65,8 @@ fn expand_tabs_and_build_map(line: &str) -> (String, Vec<usize>) {
         // 記錄「這個 logical_col 對應的視覺座標」
         logical_to_visual.push(visual_col);
 
-        if ch == '\t' {
-            for _ in 0..TAB_WIDTH {
-                displayed.push(' ');
-            }
-            visual_col += TAB_WIDTH;
-        } else {
-            displayed.push(ch);
-            visual_col += display_width(ch);
-        }
+        push_visible(&mut displayed, ch);
+        visual_col += display_width(ch);
     }
 
     // 尾端一個 mapping，讓「行尾」也有對應視覺座標
@@ -710,8 +703,10 @@ impl View {
             )
         };
 
+        // 檔名與訊息可能含控制字元，不可原樣送到終端
+        let status = visible_text(&status);
         // 路徑靠右：在左側內容與路徑之間填充空白
-        let right = format!(" {} ", filepath);
+        let right = visible_text(&format!(" {} ", filepath));
         let left_width = visual_width(&status);
         let right_width = visual_width(&right);
         let total = left_width + right_width;
@@ -1111,6 +1106,35 @@ fn wrap_line(line: &str, max_width: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_status_bar_and_layout_emit_no_control_chars() {
+        // B25：檔名、訊息、內容中的 OSC 序列不可送到終端
+        let osc = "\x1b]2;PWNED\x07";
+        let mut buffer = RopeBuffer::new();
+        buffer.insert(0, osc);
+        let layout = LineLayout::new(&buffer, 0, 80, true).unwrap();
+        assert_eq!(layout.visual_lines, ["␛]2;PWNED␇"]);
+        assert_eq!(*layout.logical_to_visual.last().unwrap(), osc.len());
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let config = crate::buffer::EncodingConfig {
+            read_encoding: None,
+            save_encoding: None,
+        };
+        let path = dir.path().join(format!("f{osc}"));
+        let buffer = RopeBuffer::from_file_with_encoding(&path, &config).unwrap();
+        // 寬到放得下完整路徑，窄到走截斷分支
+        for cols in [400, 60, 20] {
+            let view = View::new(&Terminal::with_size((cols, 10)));
+            let mut out = Vec::new();
+            view.render_status_bar(&mut out, &buffer, false, Some(osc), &Cursor::new())
+                .unwrap();
+            let out = String::from_utf8(out).unwrap();
+            assert!(!out.contains("\x1b]") && !out.contains('\x07'), "{out:?}");
+            assert!(out.contains("␛]2;"));
+        }
+    }
 
     #[test]
     fn test_horizontal_scroll_survives_tiny_widths() {
