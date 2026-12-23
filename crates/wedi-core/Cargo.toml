@@ -15,7 +15,7 @@ categories = ["text-editors", "command-line-utilities"]
 [dependencies]
 crossterm = "0.27"
 ropey = "1.6"           # 文本緩衝區
-unicode-width = "0.1"   # Unicode 字符寬度計算
+unicode-width = "0.2"   # Unicode 字符寬度計算
 anyhow = "1.0"          # 錯誤處理
 encoding_rs = "0.8"     # 編碼處理
 
