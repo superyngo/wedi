@@ -11,6 +11,7 @@ From the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md); `probe.py` 
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
+| B49 | 2026-12-23 | 2026-12-23 | P1 | The published v0.11.0 binaries report `wedi 0.10.2`. The tag was put on `eb00169`, the commit before the version bump `b8b34e7`; the program code is the same. The bump also missed `Cargo.lock`, fixed right after | `git rev-parse v0.11.0^{commit}`; `wedi --version` from the release's macOS and Linux files | S | The files on the latest release page report that release's version |
 
 ## Pending verification
 
