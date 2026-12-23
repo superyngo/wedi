@@ -14,7 +14,8 @@ categories = ["text-editors", "command-line-utilities"]
 
 [dependencies]
 crossterm = "0.29"
-ropey = "1.6"           # 文本緩衝區
+# 文本緩衝區；不用預設的 unicode_lines：編輯器只把 LF、CRLF、CR 當換行
+ropey = { version = "1.6", default-features = false, features = ["cr_lines", "simd"] }
 unicode-width = "0.2"   # Unicode 字符寬度計算
 anyhow = "1.0"          # 錯誤處理
 encoding_rs = "0.8"     # 編碼處理

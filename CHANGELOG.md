@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     which says so
   - new, empty and converted UTF-16 files get a byte-order mark, so wedi can open them again
   - encodings that can't be decoded, such as `iso-2022-kr`, are refused
+- fix: only LF, CRLF and CR end a line. Form feed, U+2028 and similar characters now stay inside
+  the line; typing after End landed on the next line and copying added a newline (B43)
 
 ## [v0.10.2] - 2026-12-23
 

@@ -2357,6 +2357,22 @@ mod tests {
     }
 
     #[test]
+    fn test_form_feed_stays_inside_the_line() {
+        // B43：End 後輸入曾落到下一行，複製多行曾多出換行
+        for sep in ['\u{c}', '\u{2028}'] {
+            let dir = TempDir::new().unwrap();
+            let content = format!("one{sep}two\nthree\n");
+            let mut editor = editor_with(&dir, "a.txt", content.as_bytes());
+            editor.select_whole_lines(0, 1);
+            assert_eq!(editor.get_selected_text(), format!("one{sep}two\nthree"));
+            editor.clear_selection();
+            run(&mut editor, vec![Command::MoveEnd, Command::Insert('X')]);
+            assert_eq!(text(&editor), format!("one{sep}twoX\nthree\n"));
+            assert_eq!(pos(&editor), (0, 8));
+        }
+    }
+
+    #[test]
     fn test_apply_encoding_reopens_with_that_encoding() {
         // B39：合法 UTF-8 的內容曾忽略 Ctrl+E 的編碼，存檔卻仍用它
         let dir = TempDir::new().unwrap();

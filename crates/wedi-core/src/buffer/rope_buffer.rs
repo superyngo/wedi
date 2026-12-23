@@ -1097,6 +1097,15 @@ mod tests {
     }
 
     #[test]
+    fn test_only_lf_crlf_and_cr_end_a_line() {
+        // B43：FF、VT、NEL、U+2028、U+2029 是行內字元；單獨的 CR 仍換行（舊 Mac 檔）
+        let mut buffer = RopeBuffer::new();
+        buffer.insert(0, "a\u{c}b\u{b}c\u{85}d\u{2028}e\u{2029}f\ng\r\nh\ri");
+        assert_eq!(buffer.line_count(), 4);
+        assert_eq!(buffer.get_line_full(3), "i");
+    }
+
+    #[test]
     fn test_unmappable_char_fails_save() {
         // 稽核 P3：GBK 無法表示的 emoji 曾被寫成 &#128512;
         let temp_dir = TempDir::new().unwrap();
