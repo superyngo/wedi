@@ -108,6 +108,8 @@ Release build, time from key to screen update:
   line at the limit is unchanged.
 - **Real check:** `repro.sh r5` under 0.25 s per key. Add a fixture with 50 lines just under the
   limit, because many medium lines can add up; lower the limit if it misses the same target.
+- **Result (2026-12-23):** 1.18 MB line 0.17 s per key (was 3.63 s). The 50-line fixture takes
+  0.35 s and misses the target; the limit stays at the owner's 10,000. See BACKLOG Watching.
 
 ## Step 4 — B30, advisories
 

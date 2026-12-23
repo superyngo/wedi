@@ -326,6 +326,7 @@ wedi provides intelligent syntax highlighting with automatic performance optimiz
   - Large files: Incremental processing (visible area ± 100 line buffer) for optimal performance
 - **Cache Optimization**: Maintains highlighting cache for instant re-rendering
 - **Accurate Multi-line Syntax**: Correctly handles multi-line constructs (comments, strings, heredocs)
+- **Very long lines**: Lines over 10,000 bytes (e.g. minified files) are shown without color to stay fast to edit
 
 Use **Ctrl+T** to toggle syntax highlighting on/off. The intelligent processing ensures both accuracy and performance automatically.
 

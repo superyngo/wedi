@@ -77,18 +77,20 @@ r4() {
   keys C-g 3 Enter; $T capture-pane -p | sed -n '1,5p'
 }
 
-# R5 (N3): one 1.18 MB minified line: first frame and one typed char.
+# R5 (N3): first frame and one typed char, for one 1.18 MB minified line and for 50 lines just
+# under the 10,000-byte highlighting limit.
 r5() {
   echo "== R5 long-line highlighting cost (release builds)"
   python3 -c 'import sys; open(sys.argv[1],"w").write("var a=" + ",".join("{\"k%d\":\"v%d\"}" % (i, i) for i in range(60000)) + ";\n")' "$W/min.js"
-  for b in "$REL" "$NOHL_REL"; do
+  python3 -c 'import sys; l="var a=" + ",".join("{\"k%d\":\"v%d\"}" % (i, i) for i in range(600)); open(sys.argv[1],"w").write((l[:9990] + ";\n") * 50)' "$W/many.js"
+  for f in min.js many.js; do for b in "$REL" "$NOHL_REL"; do
     $T kill-server 2>/dev/null; $T -f /dev/null new-session -d -x 100 -y 20 "sleep 300"
-    local t0 t1 t2; t0=$(now); $T respawn-pane -k -t 0 "$b $W/min.js"
+    local t0 t1 t2; t0=$(now); $T respawn-pane -k -t 0 "$b $W/$f"
     until $T capture-pane -p | grep -q 'Line 1/'; do sleep 0.05; done; t1=$(now)
     $T send-keys -t 0 Right; sleep 0.3; $T send-keys -t 0 q
     until $T capture-pane -p | grep -q 'modified'; do sleep 0.02; done; t2=$(now)
-    echo "  $b: first frame $(python3 -c "print(round($t1-$t0,2))")s, typed char $(python3 -c "print(round($t2-$t1-0.3,2))")s"
-  done
+    echo "  $f ${b#"$ROOT/"}: first frame $(python3 -c "print(round($t1-$t0,2))")s, typed char $(python3 -c "print(round($t2-$t1-0.3,2))")s"
+  done; done
 }
 
 # R6 (B12 regression check): RSS over 800 redraws.

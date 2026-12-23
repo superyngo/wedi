@@ -77,6 +77,8 @@ the viewport, so multi-line comments and strings are right at any scroll positio
 are cached as ANSI strings near the viewport. Every `RopeBuffer` edit (including Undo/Redo and
 reload) records the first changed row; `Editor::get_highlighted_lines` takes it
 (`take_changed_from`) before each render and calls `invalidate_from`, the only invalidation path.
+Lines over `MAX_HIGHLIGHT_LINE_BYTES` (10,000) are shown without color and skipped by the parser, so
+a comment or string opened inside one does not carry over to the next line.
 
 **Save.** `RopeBuffer` encodes the rope with the save encoding (`encoding_rs`). `write_atomic`
 writes a new temp file beside the target, copies the target's permissions, and renames it over the

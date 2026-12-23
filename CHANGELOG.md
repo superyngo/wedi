@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-23
 
+- fix: leave lines over 10,000 bytes unhighlighted so they stay editable. One key on a 1.18 MB line took 3.6 s,
+  now 0.17 s; a comment or string opened inside such a line does not color the lines after it (B27)
 - fix: warn before saving over a file changed on disk; press Ctrl+S again to save anyway (B32)
 - fix: save through a temp file nobody else can prepare or read. A symlink planted at the temp file's name
   redirected the save into another file, and a private file's content was briefly readable by others (B26)

@@ -35,6 +35,11 @@ fn load_syntax_set() -> Result<SyntaxSet> {
     bincode::deserialize(SERIALIZED_SYNTAX_SET).context("Failed to deserialize syntax set")
 }
 
+/// Longest line that is highlighted, in bytes without the line ending.
+///
+/// syntect re-parses the whole line on every edit; a 1 MB line took seconds per key.
+pub const MAX_HIGHLIGHT_LINE_BYTES: usize = 10_000;
+
 /// 語法高亮引擎
 pub struct HighlightEngine {
     theme: &'static Theme,
@@ -271,7 +276,14 @@ impl LineHighlighter {
     /// ⚠️ 錯誤處理策略：
     /// - 如果高亮失敗，自動降級為純文字（不崩潰）
     /// - 這確保編輯器在語法錯誤時仍可正常使用
+    ///
+    /// 超過 [`MAX_HIGHLIGHT_LINE_BYTES`] 的行直接回傳純文字且不更新解析狀態：
+    /// 後續行沿用該行之前的狀態繼續上色
     pub fn highlight_line(&mut self, line: &str) -> String {
+        let body = strip_line_endings(line);
+        if body.len() > MAX_HIGHLIGHT_LINE_BYTES {
+            return visible_text(&body);
+        }
         let inner = self.inner.as_mut().expect("highlighter state");
         match inner.highlight_line(line, &SYNTAX_SET) {
             Ok(ranges) => self.ranges_to_ansi_optimized(&ranges),
@@ -279,7 +291,7 @@ impl LineHighlighter {
                 // 降級為純文字，不影響編輯器運作
                 crate::debug_log!("warning: Syntax highlighting failed: {}", e);
                 // 過濾換行符，Tab 與控制字元的顯示與 View 一致
-                visible_text(&strip_line_endings(line))
+                visible_text(&body)
             }
         }
     }
@@ -476,6 +488,27 @@ mod tests {
         }
         assert!(!out.contains(['\x07', '\u{9d}']));
         assert!(out.contains("␛]52;c;eA==␇"));
+    }
+
+    #[test]
+    fn test_overlong_line_is_plain_and_keeps_parser_state() {
+        // B27：超長行不上色；其後的行沿用之前的狀態（此處為區塊註解內）
+        let mut engine = HighlightEngine::new(None, true).unwrap();
+        engine.set_file(Some(Path::new("t.rs")));
+        let at_limit = format!("{}\n", "a".repeat(MAX_HIGHLIGHT_LINE_BYTES));
+        let over = format!("\x1b\t{at_limit}");
+
+        let mut with_long = engine.create_highlighter().unwrap();
+        assert!(with_long.highlight_line(&at_limit).contains("\x1b["));
+        with_long.highlight_line("/* open\n");
+        let plain = with_long.highlight_line(&over);
+        assert_eq!(plain, visible_text(over.trim_end()));
+        assert!(!plain.contains('\x1b'));
+
+        let mut without = engine.create_highlighter().unwrap();
+        without.highlight_line("/* open\n");
+        let next = "let x = 1; */ let y = 2;\n";
+        assert_eq!(with_long.highlight_line(next), without.highlight_line(next));
     }
 
     #[test]
