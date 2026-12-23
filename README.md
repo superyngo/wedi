@@ -319,16 +319,14 @@ wedi includes comprehensive syntax highlighting powered by [bat](https://github.
 
 ### Performance
 
-wedi provides intelligent syntax highlighting with automatic performance optimization:
+Files of any size are highlighted the same way:
 
-- **Smart Processing**: Automatically adapts processing strategy based on file size
-  - Small files (≤500 lines): Full processing from start for complete accuracy
-  - Large files: Incremental processing (visible area ± 100 line buffer) for optimal performance
-- **Cache Optimization**: Maintains highlighting cache for instant re-rendering
-- **Accurate Multi-line Syntax**: Correctly handles multi-line constructs (comments, strings, heredocs)
-- **Very long lines**: Lines over 10,000 bytes (e.g. minified files) are shown without color to stay fast to edit
+- **Incremental**: The parser state is saved every 64 lines, so scrolling and editing resume from the nearest saved point instead of the start of the file. The first jump far down a large file parses everything above it once
+- **Cached**: Highlighted lines are reused until they, or a line above them, change
+- **Accurate multi-line syntax**: Comments, strings and heredocs that span lines are colored correctly, however far above the screen they start
+- **Very long lines**: Lines over 10,000 bytes (e.g. minified files) are shown without color to stay fast to edit; a comment or string opened inside one does not color the lines after it
 
-Use **Ctrl+T** to toggle syntax highlighting on/off. The intelligent processing ensures both accuracy and performance automatically.
+Use **Ctrl+T** to toggle syntax highlighting on/off.
 
 ## Technical Stack
 
