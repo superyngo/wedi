@@ -586,6 +586,10 @@ impl Editor {
             if let Some(new_line) = self.comment_handler.toggle_line_comment(&line_content) {
                 self.replace_line(self.cursor.row, &line_content, &new_line);
                 self.view.invalidate_cache();
+                // 取消註解會縮短該行：游標不可超出行尾
+                let row = self.cursor.row;
+                let col = self.cursor.col.min(self.line_len(row));
+                self.cursor.set_position(&self.buffer, &self.view, row, col);
                 self.message = Some("Toggled comment".to_string());
             }
         }
@@ -657,7 +661,7 @@ impl Editor {
             self.buffer.insert(pos, "    ");
             self.view.invalidate_cache();
             self.cursor.col += 4;
-            self.cursor.desired_visual_col = self.cursor.col;
+            self.resync_cursor();
         }
     }
 
@@ -690,7 +694,7 @@ impl Editor {
                 self.buffer.delete_range(pos - spaces_to_remove, pos);
                 self.view.invalidate_cache();
                 self.cursor.col -= spaces_to_remove;
-                self.cursor.desired_visual_col = self.cursor.col;
+                self.resync_cursor();
             }
         }
     }
@@ -699,9 +703,8 @@ impl Editor {
     fn finish_block_edit(&mut self, start_row: usize, end_row: usize) {
         self.view.invalidate_cache();
         self.select_whole_lines(start_row, end_row);
-        self.cursor.row = start_row;
-        self.cursor.col = 0;
-        self.cursor.desired_visual_col = 0;
+        self.cursor
+            .set_position(&self.buffer, &self.view, start_row, 0);
     }
 
     // ── 光標移動與選擇 ──
@@ -751,8 +754,9 @@ impl Editor {
     fn select_all(&mut self) {
         let last_line = self.buffer.line_count().saturating_sub(1);
         self.select_whole_lines(0, last_line);
-        self.cursor.row = last_line;
-        self.cursor.col = self.line_len(last_line);
+        let col = self.line_len(last_line);
+        self.cursor
+            .set_position(&self.buffer, &self.view, last_line, col);
     }
 
     fn toggle_selection_mode(&mut self) {
@@ -790,9 +794,8 @@ impl Editor {
             return;
         };
         if line_num > 0 && line_num <= self.buffer.line_count() {
-            self.cursor.row = line_num - 1;
-            self.cursor.col = 0;
-            self.cursor.desired_visual_col = 0;
+            self.cursor
+                .set_position(&self.buffer, &self.view, line_num - 1, 0);
             self.message = Some(format!("Jumped to line {}", line_num));
         } else {
             self.message = Some(format!("Invalid line number: {}", line_num));
@@ -1057,8 +1060,7 @@ impl Editor {
                 self.cursor.row = self.buffer.line_count() - 1;
             }
 
-            self.cursor.col = 0;
-            self.cursor.desired_visual_col = 0;
+            self.cursor.reset_to_line_start();
         }
 
         // 剪切後關閉選擇模式
@@ -1158,8 +1160,7 @@ impl Editor {
 
             // 光標移動到被擠下去的原行首
             self.cursor.row += inserted_lines;
-            self.cursor.col = 0;
-            self.cursor.desired_visual_col = 0;
+            self.cursor.reset_to_line_start();
         } else {
             // 普通貼上：在光標位置插入
             let pos = self.cursor.char_position(&self.buffer);
@@ -1174,7 +1175,7 @@ impl Editor {
                     self.cursor.col += 1;
                 }
             }
-            self.cursor.desired_visual_col = self.cursor.col;
+            self.resync_cursor();
         }
     }
 
@@ -2103,6 +2104,89 @@ mod tests {
             assert_eq!(pos(&editor), (row, 0), "{input}");
             assert_eq!(editor.message.as_deref(), Some(message));
         }
+    }
+
+    #[test]
+    fn test_commands_that_move_the_cursor_update_its_visual_line() {
+        // B33：這些命令曾直接改 row/col，留下舊的 visual_line_index
+        type Step = fn(&mut Editor);
+        let long = "a".repeat(250);
+        let spaces = " ".repeat(250);
+        let select_two_rows = |e: &mut Editor| {
+            e.selection = Some(Selection {
+                start: (0, 0),
+                end: (1, 1),
+            });
+        };
+        let cases: [(&str, String, Option<usize>, Step); 13] = [
+            ("go to line", format!("{long}\nb\n"), None, |e| {
+                e.go_to_line("2")
+            }),
+            ("cut line", format!("{long}\nb\n"), None, |e| {
+                e.do_cut(false)
+            }),
+            ("cut last line", format!("b\n{long}"), None, |e| {
+                e.go_to_line("2");
+                run(e, vec![Command::MoveEnd]);
+                e.do_cut(false);
+            }),
+            ("paste line", format!("{long}\nb\n"), None, |e| {
+                e.line_copy = Some("x\n".to_string());
+                e.paste_text("x\n".to_string());
+            }),
+            ("paste text", format!("{long}\nb\n"), Some(0), |e| {
+                e.paste_text("x".repeat(200))
+            }),
+            ("paste lines", format!("{long}\nb\n"), None, |e| {
+                e.paste_text("x\ny".to_string())
+            }),
+            ("select all", format!("b\n{long}"), Some(0), |e| {
+                run(e, vec![Command::SelectAll])
+            }),
+            ("indent", format!("{long}\nb\n"), Some(78), |e| {
+                run(e, vec![Command::Indent])
+            }),
+            ("unindent", format!("{spaces}\nb\n"), Some(82), |e| {
+                run(e, vec![Command::Unindent])
+            }),
+            ("indent rows", format!("{long}\nb\n"), None, |e| {
+                run(e, vec![Command::Indent])
+            }),
+            ("unindent rows", format!("  {long}\n  b\n"), None, |e| {
+                run(e, vec![Command::Unindent])
+            }),
+            ("comment rows", format!("{long}\nb\n"), None, |e| {
+                run(e, vec![Command::ToggleComment])
+            }),
+            (
+                "uncomment",
+                format!("// {}\nb\n", "a".repeat(78)),
+                None,
+                |e| run(e, vec![Command::ToggleComment]),
+            ),
+        ];
+        let dir = TempDir::new().unwrap();
+        let mut failed = Vec::new();
+        for (name, content, col, step) in cases {
+            let mut editor = editor_with(&dir, "a.rs", content.as_bytes());
+            let col = col.unwrap_or_else(|| editor.line_len(0));
+            editor
+                .cursor
+                .set_position(&editor.buffer, &editor.view, 0, col);
+            if name.ends_with(" rows") {
+                select_two_rows(&mut editor);
+            }
+            step(&mut editor);
+
+            let (row, col) = pos(&editor);
+            let mut expected = editor.cursor;
+            expected.set_position(&editor.buffer, &editor.view, row, col);
+            let state = |c: &Cursor| (c.visual_line_index, c.desired_visual_col);
+            if col > editor.line_len(row) || state(&editor.cursor) != state(&expected) {
+                failed.push(name);
+            }
+        }
+        assert!(failed.is_empty(), "{failed:?}");
     }
 
     #[test]

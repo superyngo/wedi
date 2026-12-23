@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-23
 
+- fix: draw the cursor on the right row after commands on wrapped lines: Go to line, Cut, Paste,
+  Select all, Tab/Shift+Tab and comment toggling (B33)
 - refactor: use windows-sys instead of winapi. The `wedi` package itself no longer needs
   a Windows API crate
 - chore: update crossterm to 0.29
