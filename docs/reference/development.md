@@ -145,7 +145,9 @@ Where each kind of change goes (core, flags, bindings, UI wiring) is in
 
 1. Bump `[workspace.package] version` and the `wedi-core` dependency version in the root `Cargo.toml`.
 2. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [vX.Y.Z] - YYYY-MM-DD` and add a fresh `## [Unreleased]`.
-3. Commit, tag `vX.Y.Z`, push; `.github/workflows/release.yml` builds and publishes the GitHub Release.
+3. Commit and push. If `release.yml` changed since the last release, run it by hand first
+   (`gh workflow run release.yml`); that builds every target and publishes nothing.
+4. When CI is green, tag `vX.Y.Z` and push the tag; `.github/workflows/release.yml` builds and publishes the GitHub Release.
 
 ## Common Patterns
 
@@ -177,5 +179,8 @@ if self.has_selection() {
 
 - CI (`.github/workflows/ci.yml`) runs on pushes and PRs to `main`: `cargo fmt -- --check` on Ubuntu, then on
   Ubuntu, Windows and macOS `cargo clippy --workspace --all-targets -- -D warnings` (with and without
-  `--no-default-features`) and `cargo test --workspace`. Run the same commands locally before committing.
-- `release.yml` runs on `v*.*.*` tags.
+  `--no-default-features`) and `cargo test --workspace` (with and without `--no-default-features`), and
+  `cargo audit` on Ubuntu. Run the same commands locally before committing. A new advisory can fail
+  `cargo audit` without any change here; the `bincode` notice is an accepted warning and doesn't fail it.
+- `release.yml` publishes on `v*.*.*` tags; a manual run only builds. Only its `release` job can write to
+  the repo. `cross` and `softprops/action-gh-release` are pinned to a commit: update them on purpose.

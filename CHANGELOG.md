@@ -40,6 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     These are written directly, so a crash or full disk during the save can leave them incomplete
   - changed: saving a file you have no write access to fails, even in your own directory; it used to
     replace the file with one you own
+- ci: limit release permissions and pin the release tools. Only the job that publishes can write to the
+  repo, `cross` and the release action are fixed to a commit, and official actions run on Node 24 (B48)
+  - a manual run of the release workflow builds every target and publishes nothing
+  - CI also runs the tests without default features, and `cargo audit`
 
 ## [v0.10.2] - 2026-12-23
 
