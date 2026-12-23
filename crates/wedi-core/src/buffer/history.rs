@@ -33,6 +33,8 @@ pub struct History {
     redo_stack: Vec<Group>,
     max_size: usize,
     next_id: u64,
+    // 最後一個因超過 max_size 而丟棄的群組 id；撤銷到底就是該群組完成時的狀態（0 = 開檔時）
+    dropped_id: u64,
     // 目前是否在群組內，以及該群組是否尚未收到任何動作
     in_group: bool,
     group_fresh: bool,
@@ -45,6 +47,7 @@ impl History {
             redo_stack: Vec::new(),
             max_size,
             next_id: 1,
+            dropped_id: 0,
             in_group: false,
             group_fresh: false,
         }
@@ -79,7 +82,7 @@ impl History {
         }
 
         if self.undo_stack.len() >= self.max_size {
-            self.undo_stack.remove(0);
+            self.dropped_id = self.undo_stack.remove(0).id;
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -101,14 +104,16 @@ impl History {
         Some(group)
     }
 
-    /// Id of the newest undoable group (0 when there is none).
+    /// Id of the newest undoable group. When there is none, the id of the last group dropped for
+    /// `max_size`, or 0 if none was dropped.
     pub fn top_id(&self) -> u64 {
-        self.undo_stack.last().map_or(0, |g| g.id)
+        self.undo_stack.last().map_or(self.dropped_id, |g| g.id)
     }
 
     pub fn clear(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
+        self.dropped_id = 0;
     }
 }
 
@@ -187,5 +192,22 @@ mod tests {
         assert_ne!(history.top_id(), saved);
         assert_eq!(history.undo().unwrap().actions.len(), 1);
         assert_eq!(history.top_id(), saved);
+    }
+
+    #[test]
+    fn test_dropped_groups_do_not_look_like_the_original_state() {
+        // B41：最舊的群組被丟棄後，撤銷到底不再是開檔時的狀態（id 0）
+        let mut history = History::new(2);
+        let mut ids = Vec::new();
+        for _ in 0..4 {
+            history.push(ins(0, "ab"), 0);
+            ids.push(history.top_id());
+        }
+        while history.undo().is_some() {}
+        // 剩下的正是第二個群組完成時的狀態：在那裡存檔仍算未修改
+        assert_eq!(history.top_id(), ids[1]);
+
+        history.clear();
+        assert_eq!(history.top_id(), 0);
     }
 }

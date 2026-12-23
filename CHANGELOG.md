@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or Find replaced the old selection, possibly off screen (B37); after a Ctrl+E reload, Ctrl+P could
   jump to a row that no longer exists (B42). With selection mode on but nothing selected yet, copy, cut
   and editing keys now act as if there were no selection; copy used to empty the clipboard (B45)
+- fix: keep [modified] when undo can't get back to the original text. Past 1,000 undo steps
+  the rest counted as saved, and Ctrl+Q quit without a warning (B41)
 
 ## [v0.10.2] - 2026-12-23
 
