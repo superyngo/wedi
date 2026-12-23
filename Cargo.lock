@@ -755,7 +755,7 @@ dependencies = [
 
 [[package]]
 name = "wedi"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -769,7 +769,7 @@ dependencies = [
 
 [[package]]
 name = "wedi-core"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "ansi_colours",
  "anyhow",
