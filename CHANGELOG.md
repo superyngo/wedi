@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - docs: add `docs/note/` with lessons on GitHub Release text from an annotated tag
 - docs: code audit 2026-12-23, findings opened as B37–B48
 - docs: record the B40 decision (keep owner and group, write in place as the fallback)
+- fix: clear the old selection and search after a jump or reload. Typing after Go to line
+  or Find replaced the old selection, possibly off screen (B37); after a Ctrl+E reload, Ctrl+P could
+  jump to a row that no longer exists (B42). With selection mode on but nothing selected yet, copy, cut
+  and editing keys now act as if there were no selection; copy used to empty the clipboard (B45)
 
 ## [v0.10.2] - 2026-12-23
 

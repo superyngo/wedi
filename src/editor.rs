@@ -338,6 +338,10 @@ impl Editor {
         if self.search_mode && edits_buffer(&command) {
             self.search_mode = false;
         }
+        // 空選取等同沒有選取：編輯前清掉，否則會留下過期的選取起點
+        if edits_buffer(&command) && !self.has_selection() {
+            self.selection = None;
+        }
 
         match command {
             // 編輯
@@ -734,6 +738,12 @@ impl Editor {
         }
     }
 
+    /// 取消選取並關閉選擇模式
+    fn clear_selection(&mut self) {
+        self.selection = None;
+        self.selection_mode = false;
+    }
+
     /// 沒有選取時，在光標處建立空選取
     fn start_selection(&mut self) {
         let here = (self.cursor.row, self.cursor.col);
@@ -775,8 +785,7 @@ impl Editor {
         if self.message.is_some() {
             self.message = None;
         } else if self.selection.is_some() || self.selection_mode {
-            self.selection = None;
-            self.selection_mode = false;
+            self.clear_selection();
         } else {
             self.search_mode = false; // 關閉搜尋模式（保留搜尋結果）
         }
@@ -796,6 +805,7 @@ impl Editor {
         if line_num > 0 && line_num <= self.buffer.line_count() {
             self.cursor
                 .set_position(&self.buffer, &self.view, line_num - 1, 0);
+            self.clear_selection();
             self.message = Some(format!("Jumped to line {}", line_num));
         } else {
             self.message = Some(format!("Invalid line number: {}", line_num));
@@ -871,8 +881,10 @@ impl Editor {
             self.message = Some(format!("Failed to reload file: {}", e));
             return;
         }
-        // 重新載入成功，重置游標
+        // 重新載入成功：重置游標，舊的選取與匹配位置已失效
         self.cursor = Cursor::new();
+        self.clear_selection();
+        self.search_mode = false;
         self.view.invalidate_cache();
         self.message = Some(if self.buffer.is_lossy() {
             lossy_warning(&self.buffer)
@@ -989,8 +1001,10 @@ impl Editor {
         self.view.invalidate_cache();
     }
 
+    /// 是否選取了內容（起點等於終點的空選取不算）
     fn has_selection(&self) -> bool {
-        self.selection.is_some()
+        self.selection_bounds()
+            .is_some_and(|(start, end)| start != end)
     }
 
     /// 跳躍檔案 1/10 的距離（Ctrl+PageUp/PageDown 及其選取版本共用）
@@ -1193,6 +1207,7 @@ impl Editor {
             .take_while(|&(i, _)| i < byte_col)
             .count();
         self.cursor.set_position(&self.buffer, &self.view, row, col);
+        self.clear_selection();
     }
 
     /// 將選取範圍設為 start_row..=end_row 的整行
@@ -2103,6 +2118,122 @@ mod tests {
             editor.go_to_line(input);
             assert_eq!(pos(&editor), (row, 0), "{input}");
             assert_eq!(editor.message.as_deref(), Some(message));
+        }
+    }
+
+    #[test]
+    fn test_jumps_end_the_selection() {
+        // B37：跳轉後選取若還在，下一個按鍵會刪掉遠處的文字
+        let dir = TempDir::new().unwrap();
+        let jumps: [fn(&mut Editor); 4] = [
+            |e| e.go_to_line("3"),
+            |e| e.find("three"),
+            |e| e.find_next(),
+            |e| e.find_prev(),
+        ];
+        for (i, jump) in jumps.into_iter().enumerate() {
+            let mut editor = editor_with(&dir, "a.txt", b"one\ntwo\nthree\n");
+            editor.find("three");
+            run(
+                &mut editor,
+                vec![
+                    Command::MoveToFileStart,
+                    Command::ToggleSelectionMode,
+                    Command::ExtendSelection(Direction::End),
+                ],
+            );
+            jump(&mut editor);
+            assert_eq!(sel(&editor), None, "jump {i}");
+            assert!(!editor.selection_mode, "jump {i}");
+            run(&mut editor, vec![Command::Insert('Z')]);
+            assert_eq!(text(&editor), "one\ntwo\nZthree\n", "jump {i}");
+        }
+
+        // 沒有跳轉就維持原狀
+        let mut editor = editor_with(&dir, "a.txt", b"one\ntwo\nthree\n");
+        run(
+            &mut editor,
+            vec![
+                Command::ToggleSelectionMode,
+                Command::ExtendSelection(Direction::End),
+            ],
+        );
+        for input in ["0", "99", "x"] {
+            editor.go_to_line(input);
+        }
+        editor.find("nope");
+        assert_eq!(sel(&editor), Some(((0, 0), (0, 3))));
+        assert!(editor.selection_mode);
+    }
+
+    #[test]
+    fn test_reload_clears_selection_and_search_mode() {
+        // B42：重新載入後，舊的選取與匹配位置可能已不存在
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", b"foo\nfoo\nfoo\n");
+        editor.find("foo");
+        run(
+            &mut editor,
+            vec![
+                Command::ToggleSelectionMode,
+                Command::ExtendSelection(Direction::FileEnd),
+            ],
+        );
+        std::fs::write(dir.path().join("a.txt"), b"short\n").unwrap();
+        editor.apply_encoding(encoding_rs::UTF_8);
+        assert_eq!(sel(&editor), None);
+        assert!(!editor.selection_mode && !editor.search_mode);
+        assert_eq!(editor.search.get_query(), "foo");
+        run(&mut editor, vec![Command::FindPrev, Command::Insert('Q')]);
+        assert_eq!(text(&editor), "Qshort\n");
+    }
+
+    #[test]
+    fn test_empty_selection_acts_like_none() {
+        // B45：Alt+S 後還沒移動游標時，複製曾清空剪貼簿
+        let dir = TempDir::new().unwrap();
+        let start = vec![Command::MoveRight, Command::ToggleSelectionMode];
+
+        let mut editor = editor_with(&dir, "a.rs", b"abc\ndef\n");
+        run(&mut editor, start.clone());
+        run(&mut editor, vec![Command::CopyInternal]);
+        assert_eq!(editor.internal_clipboard, "abc\n");
+
+        // 每個編輯命令的結果都與沒有選取時相同，之後的選取從新位置開始
+        for command in [
+            Command::Insert('Z'),
+            Command::PasteText("XY".to_string()),
+            Command::PasteInternal,
+            Command::Backspace,
+            Command::Delete,
+            Command::DeleteLine,
+            Command::CutInternal,
+            Command::Indent,
+            Command::Unindent,
+            Command::ToggleComment,
+        ] {
+            let name = format!("{command:?}");
+            let mut plain = editor_with(&dir, "a.rs", b"abc\ndef\n");
+            plain.internal_clipboard = "P".to_string();
+            run(&mut plain, vec![Command::MoveRight, command.clone()]);
+
+            let mut editor = editor_with(&dir, "a.rs", b"abc\ndef\n");
+            editor.internal_clipboard = "P".to_string();
+            run(&mut editor, start.clone());
+            run(&mut editor, vec![command]);
+            assert_eq!(text(&editor), text(&plain), "{name}");
+            assert_eq!(pos(&editor), pos(&plain), "{name}");
+            assert_eq!(
+                editor.internal_clipboard, plain.internal_clipboard,
+                "{name}"
+            );
+
+            let anchor = pos(&editor);
+            run(
+                &mut editor,
+                vec![Command::ExtendSelection(Direction::Right)],
+            );
+            assert_eq!(sel(&editor).unwrap().0, anchor, "{name}");
         }
     }
 
