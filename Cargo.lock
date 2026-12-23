@@ -710,7 +710,6 @@ dependencies = [
  "encoding_rs",
  "once_cell",
  "ropey",
- "serde",
  "syntect",
  "tempfile",
  "unicode-width",

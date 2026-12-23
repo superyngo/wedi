@@ -18,7 +18,6 @@ ropey = "1.6"           # 文本緩衝區
 unicode-width = "0.1"   # Unicode 字符寬度計算
 anyhow = "1.0"          # 錯誤處理
 encoding_rs = "0.8"     # 編碼處理
-serde = "1.0"           # 序列化（用於 syntect）
 once_cell = "1.19"      # 延遲初始化
 
 # 語法高亮依賴（可選功能）
