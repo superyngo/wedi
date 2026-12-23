@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.11.1] - 2026-12-23
+
+### 2026-12-23
+
+- fix: the v0.11.0 binaries report `wedi 0.10.2` because the tag was put on the commit before the version bump; release the same code as 0.11.1 (B49)
+
 ## [v0.11.0] - 2026-12-23
 
 ### 2026-12-23
