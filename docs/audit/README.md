@@ -7,7 +7,7 @@ written, never rewritten. Current behavior lives in [`../reference/`](../referen
 
 | Date | Document | Status |
 |---|---|---|
-| 2026-12-19 | [2026-12-19-code-audit.md](2026-12-19-code-audit.md) | In progress — see BACKLOG B22–B32 |
+| 2026-12-19 | [2026-12-19-code-audit.md](2026-12-19-code-audit.md) | In progress — B25–B27, B30, B32 fixed; B22–B24, B28, B29, B31 open |
 
 ## Landed
 

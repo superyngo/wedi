@@ -1,5 +1,5 @@
 # Fix plan for the 2026-12-19 audit (B22–B32)
-Status: In progress — steps 0–4 and B32 approved 2026-12-23; steps 5–9 not approved yet
+Status: In progress — steps 0–4 and 2b landed 2026-12-23; steps 5–9 not approved yet
 
 Covers every open row in [BACKLOG.md](BACKLOG.md). Findings:
 [`../audit/2026-12-19-code-audit.md`](../audit/2026-12-19-code-audit.md). Each step is one commit
