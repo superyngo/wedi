@@ -7,8 +7,22 @@ last checked against the tree — not when it was opened.
 
 ## Open
 
+From the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md); `probe.py` is in its folder.
+
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
+| B37 | 2026-12-23 | 2026-12-23 | P1 | A selection survives Go to line and Find; the next key deletes text that may be off screen | `Editor::go_to_line`, `jump_to_match`; `probe.py stale_selection` | S | Typing after either jump inserts at the new position |
+| B38 | 2026-12-23 | 2026-12-23 | P1 | A wrapped line taller than the screen can't be seen past the first screen; edits there are blind | `View::scroll_if_needed`, `get_cursor_visual_position`; `probe.py tall_line` | M | The cursor and typed text are always on screen in wrap mode |
+| B39 | 2026-12-23 | 2026-12-23 | P1 | `-f`/`-e`/Ctrl+E are ignored when the bytes are valid UTF-8 but still set the save encoding; UTF-16 without a BOM is ruined on save | `RopeBuffer::detect_unicode`; `probe.py utf16` | S–M | BOM-less UTF-16LE opens with `-f` and round-trips; a new UTF-16 file reopens correctly |
+| B40 | 2026-12-23 | 2026-12-23 | P2 | Save drops owner, group, extended attributes and ACL, and fails in a read-only directory | `write_atomic`; `probe.py metadata` | M | Owner chooses the trade-off; then group and owner survive a save |
+| B41 | 2026-12-23 | 2026-12-23 | P2 | After 1,000 undo steps, remaining unsaved text counts as saved and Ctrl+Q quits silently | `History::push`, `top_id`; `probe.py undo_cap` | S | `[modified]` stays when the original state can't be reached |
+| B42 | 2026-12-23 | 2026-12-23 | P2 | Ctrl+E reload keeps old search matches and selection; the cursor can land on a missing row | `Editor::apply_encoding`; `probe.py reload_state` | S | Reload leaves search mode and clears the selection |
+| B43 | 2026-12-23 | 2026-12-23 | P2 | FF, U+2028 and similar split lines; End + typing lands on the next line, copy adds a newline | `ropey` `unicode_lines`; `probe.py formfeed` | S | Text with FF copies and edits unchanged |
+| B48 | 2026-12-23 | 2026-12-23 | P2 | Release workflow: write access for all jobs, unpinned `cross` and release action, Node 20 actions; CI lacks tests without default features and `cargo audit` | `.github/workflows/release.yml`, `ci.yml` | M | Only the release job can write; versions pinned; a release succeeds |
+| B44 | 2026-12-23 | 2026-12-23 | P3 | Ctrl shortcuts type letters in prompts | `LineInput::handle_key`; `probe.py prompt_ctrl` | S | Ctrl+V in a prompt doesn't insert `v`; AltGr still works |
+| B45 | 2026-12-23 | 2026-12-23 | P3 | Copying an empty selection empties the clipboard | `Editor::has_selection`; `probe.py empty_copy` | S | An empty selection acts like no selection |
+| B46 | 2026-12-23 | 2026-12-23 | P3 | Ctrl+End in a 100,000-line highlighted file blocks for 4.7 s | `HighlightCache::highlight_rows`; `probe.py big` | M | The jump shows text at once |
+| B47 | 2026-12-23 | 2026-12-23 | P3 | Stale text and duplicate code (list in the audit) | `docs/audit/2026-12-23-code-audit.md` B47 | S | Each listed item fixed or declined |
 
 ## Pending verification
 
