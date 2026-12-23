@@ -5,6 +5,7 @@
 //! 因此永遠正確，且不必每幀從檔案開頭重新解析。
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use super::engine::{HighlightEngine, LineState};
 
@@ -76,13 +77,35 @@ impl HighlightCache {
     where
         F: Fn(usize) -> Option<String>,
     {
+        self.highlight_rows_within(engine, line_count, start, end, Duration::MAX, line_text)
+            .unwrap_or_default()
+    }
+
+    /// Like [`Self::highlight_rows`], but returns `None` if parsing the lines above `start` takes
+    /// longer than `budget`.
+    ///
+    /// Every call keeps its progress and parses at least [`CHECKPOINT_INTERVAL`] lines, so calling
+    /// again with the same rows finishes the job.
+    pub fn highlight_rows_within<F>(
+        &mut self,
+        engine: &HighlightEngine,
+        line_count: usize,
+        start: usize,
+        end: usize,
+        budget: Duration,
+        line_text: F,
+    ) -> Option<HashMap<usize, String>>
+    where
+        F: Fn(usize) -> Option<String>,
+    {
+        let began = Instant::now();
         let mut result = HashMap::new();
         if line_count == 0 {
-            return result;
+            return Some(result);
         }
         let end = end.min(line_count - 1);
         if start > end {
-            return result;
+            return Some(result);
         }
 
         // syntect 需要換行符才能正確維護跨行狀態
@@ -104,13 +127,13 @@ impl HighlightCache {
             for row in start..=end {
                 result.insert(row, self.lines[&row].highlighted.clone());
             }
-            return result;
+            return Some(result);
         }
 
         // 從可見區上方最近的有效檢查點開始解析
         let (mut highlighter, from) = if self.checkpoints.is_empty() {
             let Some(mut highlighter) = engine.create_highlighter() else {
-                return result;
+                return Some(result);
             };
             self.checkpoints.push(highlighter.state());
             (highlighter, 0)
@@ -126,6 +149,14 @@ impl HighlightCache {
             if row % CHECKPOINT_INTERVAL == 0 && row / CHECKPOINT_INTERVAL == self.checkpoints.len()
             {
                 self.checkpoints.push(highlighter.state());
+            }
+            // 只停在可見區上方的檢查點：下次從這裡接續，保證每次都有進度
+            if row % CHECKPOINT_INTERVAL == 0
+                && from < row
+                && row <= start
+                && began.elapsed() >= budget
+            {
+                return None;
             }
             let text = text_of(row);
             let highlighted = highlighter
@@ -147,7 +178,7 @@ impl HighlightCache {
                 .retain(|&idx, _| idx >= low && idx <= end.saturating_add(keep));
         }
 
-        result
+        Some(result)
     }
 }
 
@@ -237,6 +268,43 @@ mod tests {
         cache.invalidate_from(4910);
         render(&mut cache, &engine, &lines, 4900, 4920);
         assert!(cache.parsed_lines() - first <= CHECKPOINT_INTERVAL + 21);
+    }
+
+    #[test]
+    fn test_budget_resumes_and_matches_unlimited() {
+        // 稽核 B46：跳到大檔案深處時分段解析，結果與一次解析相同
+        let engine = c_engine();
+        let mut lines = commented_file();
+        let step = |cache: &mut HighlightCache, lines: &[String]| {
+            cache.highlight_rows_within(&engine, lines.len(), 700, 730, Duration::ZERO, |r| {
+                lines.get(r).cloned()
+            })
+        };
+        let finish = |cache: &mut HighlightCache, lines: &[String]| {
+            (0..20)
+                .find_map(|_| step(cache, lines))
+                .expect("must finish")
+        };
+        let mut cache = HighlightCache::new();
+        assert!(step(&mut cache, &lines).is_none());
+        assert_eq!(cache.parsed_lines(), CHECKPOINT_INTERVAL);
+        // 解析到一半時修改上方的行：從修改處之前重新開始
+        assert!(step(&mut cache, &lines).is_none());
+        lines[5] = "int b = 2;".to_string();
+        cache.invalidate_from(5);
+        let edited = finish(&mut cache, &lines);
+        assert_eq!(
+            edited,
+            render(&mut HighlightCache::new(), &engine, &lines, 700, 730)
+        );
+
+        let lines = commented_file();
+        let commented = finish(&mut HighlightCache::new(), &lines);
+        assert_eq!(
+            commented,
+            render(&mut HighlightCache::new(), &engine, &lines, 700, 730)
+        );
+        assert_ne!(commented, edited);
     }
 
     #[test]

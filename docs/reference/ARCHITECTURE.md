@@ -73,7 +73,9 @@ content can't run terminal commands. Only the display changes; the buffer keeps 
 
 **Syntax highlighting.** `HighlightCache::highlight_rows` saves the syntect parser state
 (`LineState`) every `CHECKPOINT_INTERVAL` (64) lines and resumes from the nearest checkpoint above
-the viewport, so multi-line comments and strings are right at any scroll position. Highlighted lines
+the viewport, so multi-line comments and strings are right at any scroll position. If reaching the
+viewport takes longer than `HIGHLIGHT_BUDGET` (`highlight_rows_within` returns `None`), the frame is drawn
+without color; `Editor::highlight_until_input` parses on until input arrives, or redraws when done. Highlighted lines
 are cached as ANSI strings near the viewport. Every `RopeBuffer` edit (including Undo/Redo and
 reload) records the first changed row; `Editor::get_highlighted_lines` takes it
 (`take_changed_from`) before each render and calls `invalidate_from`, the only invalidation path.

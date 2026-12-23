@@ -7,6 +7,7 @@ use crossterm::{
 };
 
 use std::io;
+use std::time::Duration;
 
 /// 輸入事件類型：鍵盤事件或貼上事件
 #[derive(Debug, Clone)]
@@ -74,28 +75,39 @@ impl Terminal {
     /// 返回 `InputEvent`，區分鍵盤事件和貼上事件，並在貼上事件中攜帶完整文字。
     pub fn read_input() -> Result<InputEvent> {
         loop {
-            let event = event::read()?;
-
-            match event {
-                Event::Key(key_event) => {
-                    // 處理正常的 Press 和 Repeat 事件
-                    if key_event.kind == KeyEventKind::Press
-                        || key_event.kind == KeyEventKind::Repeat
-                    {
-                        return Ok(InputEvent::Key(key_event));
-                    }
-                }
-                Event::Resize(_cols, _rows) => return Ok(InputEvent::Resize),
-                Event::Paste(text) => {
-                    // Bracketed Paste 事件
-                    // 正規化行尾符號：\r\n 和 \r 都轉換為 \n
-                    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-                    return Ok(InputEvent::Paste(normalized));
-                }
-                _ => {
-                    // 忽略其他事件
-                }
+            if let Some(input) = Self::to_input(event::read()?) {
+                return Ok(input);
             }
+        }
+    }
+
+    /// Return the next input event if one is already waiting, without blocking.
+    pub fn poll_input() -> Result<Option<InputEvent>> {
+        // 略過放開按鍵等事件（Windows 每次按鍵都有），否則呼叫端會誤以為有輸入
+        while event::poll(Duration::ZERO)? {
+            if let Some(input) = Self::to_input(event::read()?) {
+                return Ok(Some(input));
+            }
+        }
+        Ok(None)
+    }
+
+    fn to_input(event: Event) -> Option<InputEvent> {
+        match event {
+            // 處理正常的 Press 和 Repeat 事件
+            Event::Key(key_event)
+                if matches!(key_event.kind, KeyEventKind::Press | KeyEventKind::Repeat) =>
+            {
+                Some(InputEvent::Key(key_event))
+            }
+            Event::Resize(_cols, _rows) => Some(InputEvent::Resize),
+            // Bracketed Paste 事件
+            // 正規化行尾符號：\r\n 和 \r 都轉換為 \n
+            Event::Paste(text) => Some(InputEvent::Paste(
+                text.replace("\r\n", "\n").replace('\r', "\n"),
+            )),
+            // 忽略其他事件
+            _ => None,
         }
     }
 

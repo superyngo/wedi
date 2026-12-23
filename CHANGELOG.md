@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - fix: ignore Ctrl and Alt shortcuts in prompts. They typed their letter, and Ctrl+Y answered yes when
   asked whether to discard unsaved changes. Ctrl+H now deletes and Ctrl+J / Ctrl+M confirm, for terminals
   that send those for Backspace and Enter (B44)
+- fix: show text at once after a far jump in a highlighted file. Ctrl+End in 100,000 lines blocked for
+  seconds; the text now appears without color first, is colored a few seconds later, and keys work meanwhile (B46)
 
 ## [v0.10.2] - 2026-12-23
 

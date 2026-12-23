@@ -20,6 +20,10 @@ use wedi_core::clipboard::ClipboardManager;
 #[cfg(feature = "syntax-highlighting")]
 use wedi_core::highlight::{HighlightCache, HighlightConfig, HighlightEngine};
 
+/// 每一幀最多花多少時間解析語法；超過時先顯示純文字，空閒時再上色
+#[cfg(feature = "syntax-highlighting")]
+const HIGHLIGHT_BUDGET: std::time::Duration = std::time::Duration::from_millis(30);
+
 pub struct Editor {
     buffer: RopeBuffer,
     cursor: Cursor,
@@ -256,17 +260,9 @@ impl Editor {
             self.view
                 .scroll_if_needed(&self.cursor, &self.buffer, has_debug_ruler);
 
-            // 獲取語法高亮行
+            // 獲取語法高亮行；None 表示來不及解析，這一幀先顯示純文字
             #[cfg(feature = "syntax-highlighting")]
-            let highlighted_lines = {
-                if self.highlight_enabled {
-                    let start_row = self.view.offset_row;
-                    let end_row = start_row + self.view.screen_rows;
-                    self.get_highlighted_lines(start_row, end_row)
-                } else {
-                    std::collections::HashMap::new()
-                }
-            };
+            let highlighted_lines = self.get_highlighted_lines();
 
             // 搜尋模式下傳入匹配位置供渲染高亮
             let search_highlight = if self.search_mode && self.search.match_count() > 0 {
@@ -290,11 +286,24 @@ impl Editor {
                     self.message.as_deref()
                 },
                 #[cfg(feature = "syntax-highlighting")]
-                Some(&highlighted_lines),
+                highlighted_lines.as_ref(),
             )?;
 
-            // 使用 read_input() 支援 Bracketed Paste
-            match Terminal::read_input()? {
+            // 尚未上色：沒有輸入時繼續解析，完成後重畫
+            #[cfg(feature = "syntax-highlighting")]
+            let input = if highlighted_lines.is_none() {
+                match self.highlight_until_input()? {
+                    Some(input) => input,
+                    None => continue,
+                }
+            } else {
+                Terminal::read_input()?
+            };
+            #[cfg(not(feature = "syntax-highlighting"))]
+            let input = Terminal::read_input()?;
+
+            // InputEvent 支援 Bracketed Paste
+            match input {
                 InputEvent::Key(key_event) => {
                     if let Some(command) = handle_key_event(key_event, self.selection_mode) {
                         self.handle_command(command)?;
@@ -1391,27 +1400,44 @@ impl Editor {
     }
 
     /// 獲取語法高亮後的行：先依緩衝區的修改記錄讓快取失效，再從最近的檢查點解析
+    ///
+    /// 超過 [`HIGHLIGHT_BUDGET`] 仍未解析到可見區時回傳 `None`；進度會保留，再次呼叫即可接續
     #[cfg(feature = "syntax-highlighting")]
-    pub fn get_highlighted_lines(
-        &mut self,
-        start_row: usize,
-        end_row: usize,
-    ) -> std::collections::HashMap<usize, String> {
+    fn get_highlighted_lines(&mut self) -> Option<std::collections::HashMap<usize, String>> {
+        if !self.highlight_enabled {
+            return Some(std::collections::HashMap::new());
+        }
+        let start_row = self.view.offset_row;
+        let end_row = start_row + self.view.screen_rows;
         // 單一失效入口：涵蓋輸入、貼上、撤銷、重新載入等所有修改
         if let Some(row) = self.buffer.take_changed_from() {
             self.highlight_cache.invalidate_from(row);
         }
         let Some(ref engine) = self.highlight_engine else {
-            return std::collections::HashMap::new();
+            return Some(std::collections::HashMap::new());
         };
         let buffer = &self.buffer;
-        self.highlight_cache.highlight_rows(
+        self.highlight_cache.highlight_rows_within(
             engine,
             buffer.line_count(),
             start_row,
             end_row,
+            HIGHLIGHT_BUDGET,
             |row| buffer.line(row).map(|line| line.to_string()),
         )
+    }
+
+    /// 分段解析可見行，直到完成（`None`）或有輸入事件
+    #[cfg(feature = "syntax-highlighting")]
+    fn highlight_until_input(&mut self) -> Result<Option<InputEvent>> {
+        loop {
+            if let Some(input) = Terminal::poll_input()? {
+                return Ok(Some(input));
+            }
+            if self.get_highlighted_lines().is_some() {
+                return Ok(None);
+            }
+        }
     }
 }
 
@@ -1718,16 +1744,16 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let body = "int a = 1;\nint b = 2;\nint c = 3;\n";
         let mut editor = editor_with(&dir, "a.c", body.as_bytes());
-        let code = editor.get_highlighted_lines(0, 2);
+        let code = editor.get_highlighted_lines().unwrap();
         run(
             &mut editor,
             vec![Command::Insert('/'), Command::Insert('*')],
         );
-        let commented = editor.get_highlighted_lines(0, 2);
+        let commented = editor.get_highlighted_lines().unwrap();
         assert_ne!(commented[&2], code[&2]);
         run(&mut editor, vec![Command::Undo]);
         assert_eq!(text(&editor), body);
-        assert_eq!(editor.get_highlighted_lines(0, 2), code);
+        assert_eq!(editor.get_highlighted_lines().unwrap(), code);
     }
 
     #[test]
