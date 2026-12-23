@@ -1,7 +1,8 @@
 # GitHub Release text from an annotated tag
 
 What goes wrong when a tag-triggered GitHub Actions workflow uses the tag's message as the
-Release text. Each lesson has a **Proposed** line until a skill takes it in.
+Release text. Each lesson has a **Proposed** line until a skill takes it in,
+then an **Absorbed** line.
 
 ## Lessons
 
@@ -26,9 +27,8 @@ Either of these keeps the notes:
 To check a tag in the runner or a clone: `git cat-file -t <tag>` prints `tag` when it is annotated
 and `commit` when the notes are lost.
 
-**Proposed** → `create-release-workflow`, §Release Metadata: "annotated tag message as preamble"
-should name one of the two ways above. The checkout example in `references/version-gate.md` uses
-`@v5`, which has the problem if copied into the publish job.
+**Absorbed** 2026-12-23 → `create-release-workflow` 1.2.0, `references/release-notes.md`: the publish
+job fetches the tag again. The skill keeps `@v5` in `version-gate.md`, whose job reads no tag message.
 
 ### 2. A green release run does not show that the Release page is right
 
@@ -42,8 +42,18 @@ gh release view <tag> --json body,assets --jq '.body, .assets[].name'
 If the text is wrong, correct it with `gh release edit <tag> --notes-file <file>`. The tag does not
 need to move.
 
-**Proposed** → `git-workflow`, release step 7 (auto-release): it gives the Actions link and stops.
-Add waiting for the run, then comparing the page's text and files with the tag's notes.
+**Absorbed** 2026-12-23 → `git-workflow` 1.1.0, release step 7.
+
+### 3. `git tag -a` drops lines that start with `#`
+
+With `-m` or `-F`, git treats such lines as comments, so `### Added` or `#42 fixed` vanish from the
+tag's message, and from the Release page built on it. Keep them with:
+
+```bash
+git tag -a <tag> --cleanup=whitespace -F <file>
+```
+
+**Absorbed** 2026-12-23 → `git-workflow` 1.1.0, release step 5.
 
 ## Cases
 
