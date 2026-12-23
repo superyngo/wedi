@@ -2,7 +2,6 @@ use anyhow::Result;
 use std::path::Path;
 use wedi_core::{
     buffer::{parse_encoding_label, EncodingConfig, RopeBuffer},
-    clipboard::ClipboardManager,
     comment::CommentHandler,
     cursor::Cursor,
     keymap::{handle_key_event, Command, Direction},
@@ -11,6 +10,12 @@ use wedi_core::{
     utils::visual_width,
     view::{Selection, View},
 };
+
+// 測試改用假的剪貼簿，避免動到使用者真正的剪貼簿
+#[cfg(test)]
+use tests::ClipboardManager;
+#[cfg(not(test))]
+use wedi_core::clipboard::ClipboardManager;
 
 #[cfg(feature = "syntax-highlighting")]
 use wedi_core::highlight::{HighlightCache, HighlightConfig, HighlightEngine};
@@ -1528,6 +1533,34 @@ mod tests {
     use tempfile::TempDir;
     use wedi_core::keymap::Direction;
 
+    /// 記憶體內的系統剪貼簿；`text` 為 `None` 表示無法使用（如 SSH）
+    pub struct ClipboardManager {
+        text: std::cell::RefCell<Option<String>>,
+    }
+
+    impl ClipboardManager {
+        pub fn new() -> Result<Self> {
+            Ok(Self {
+                text: std::cell::RefCell::new(Some(String::new())),
+            })
+        }
+
+        pub fn set_text(&self, text: &str) -> Result<()> {
+            match self.text.borrow_mut().as_mut() {
+                Some(current) => *current = text.to_string(),
+                None => anyhow::bail!("unavailable"),
+            }
+            Ok(())
+        }
+
+        pub fn get_text(&self) -> Result<String> {
+            self.text
+                .borrow()
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("unavailable"))
+        }
+    }
+
     /// 以固定尺寸的 Terminal 建立無頭編輯器，內容寫入暫存檔
     fn editor_with(dir: &TempDir, name: &str, bytes: &[u8]) -> Editor {
         let path = dir.path().join(name);
@@ -1842,5 +1875,351 @@ mod tests {
         assert!(!editor.should_quit);
         run(&mut editor, vec![Command::Quit]);
         assert!(editor.should_quit);
+    }
+
+    // ── B28：先前沒有測試的命令 ──
+
+    fn pos(editor: &Editor) -> (usize, usize) {
+        (editor.cursor.row, editor.cursor.col)
+    }
+
+    /// 選取範圍的（起點, 終點），未排序
+    fn sel(editor: &Editor) -> Option<((usize, usize), (usize, usize))> {
+        editor.selection.map(|s| (s.start, s.end))
+    }
+
+    fn numbered_lines(count: usize) -> String {
+        (0..count).map(|i| format!("line {i:03}\n")).collect()
+    }
+
+    #[test]
+    fn test_copy_cut_paste_use_the_system_clipboard() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", b"abc\ndef\n");
+        run(
+            &mut editor,
+            vec![
+                Command::ExtendSelection(Direction::Right),
+                Command::ExtendSelection(Direction::Right),
+                Command::Copy,
+            ],
+        );
+        assert_eq!(editor.clipboard.get_text().unwrap(), "ab");
+        assert_eq!(editor.internal_clipboard, "ab");
+        assert_eq!(sel(&editor), None);
+
+        // 其他程式改了系統剪貼簿：貼上用系統的內容，並取代選取
+        editor.clipboard.set_text("XY").unwrap();
+        run(
+            &mut editor,
+            vec![
+                Command::MoveHome,
+                Command::ExtendSelection(Direction::Right),
+                Command::Paste,
+            ],
+        );
+        assert_eq!(text(&editor), "XYbc\ndef\n");
+        assert_eq!(pos(&editor), (0, 2));
+
+        // 無選取時剪下整行；貼回時整行插入在行首
+        run(&mut editor, vec![Command::MoveDown, Command::Cut]);
+        assert_eq!(text(&editor), "XYbc\n");
+        assert_eq!(editor.clipboard.get_text().unwrap(), "def\n");
+        run(
+            &mut editor,
+            vec![Command::MoveToFileStart, Command::MoveRight, Command::Paste],
+        );
+        assert_eq!(text(&editor), "def\nXYbc\n");
+        assert_eq!(pos(&editor), (1, 0));
+
+        // 有選取時只剪下選取
+        run(
+            &mut editor,
+            vec![Command::ExtendSelection(Direction::End), Command::Cut],
+        );
+        assert_eq!(text(&editor), "def\n\n");
+        assert_eq!(editor.clipboard.get_text().unwrap(), "XYbc");
+    }
+
+    #[test]
+    fn test_clipboard_falls_back_to_internal_when_unavailable() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", b"abc\n");
+        *editor.clipboard.text.borrow_mut() = None;
+        run(&mut editor, vec![Command::Paste]);
+        assert_eq!(text(&editor), "abc\n");
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("Nothing to paste (system clipboard unavailable)")
+        );
+        run(&mut editor, vec![Command::Copy]);
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("System clipboard unavailable; copied internally")
+        );
+        run(&mut editor, vec![Command::Paste]);
+        assert_eq!(text(&editor), "abc\nabc\n");
+    }
+
+    #[test]
+    fn test_internal_clipboard_leaves_the_system_one_alone() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", b"one\ntwo\n");
+        editor.clipboard.set_text("system").unwrap();
+        run(&mut editor, vec![Command::PasteInternal]);
+        assert_eq!(text(&editor), "one\ntwo\n");
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("Nothing to paste (internal clipboard)")
+        );
+        run(&mut editor, vec![Command::CutInternal]);
+        assert_eq!(text(&editor), "two\n");
+        run(&mut editor, vec![Command::PasteInternal]);
+        assert_eq!(text(&editor), "one\ntwo\n");
+        assert_eq!(editor.clipboard.get_text().unwrap(), "system");
+    }
+
+    #[test]
+    fn test_cursor_motion_commands() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", numbered_lines(100).as_bytes());
+        // 100 行 + 結尾換行後的空行（若有）由緩衝區決定
+        let last = editor.buffer.line_count() - 1;
+        let tenth = editor.buffer.line_count() / 10;
+        let last_end = (last, editor.line_len(last));
+        let page = editor.view.screen_rows;
+
+        // 每一步都從上一步的位置開始；移動一律清除選取
+        for (command, expected) in [
+            (Command::MoveRight, (0, 1)),
+            (Command::MoveDown, (1, 1)),
+            (Command::MoveEnd, (1, 8)),
+            (Command::MoveRight, (2, 0)),
+            (Command::MoveLeft, (1, 8)),
+            (Command::MoveUp, (0, 8)),
+            (Command::MoveHome, (0, 0)),
+            (Command::MoveUp, (0, 0)),
+            (Command::MoveLeft, (0, 0)),
+            (Command::PageDown, (page, 0)),
+            (Command::PageUp, (0, 0)),
+            // 非搜尋模式的 FindNext / FindPrev 等同翻頁
+            (Command::FindNext, (page, 0)),
+            (Command::FindPrev, (0, 0)),
+            (Command::JumpTenthDown, (tenth, 0)),
+            (Command::JumpTenthUp, (0, 0)),
+            (Command::JumpTenthUp, (0, 0)),
+            (Command::MoveToFileEnd, last_end),
+            (Command::MoveToFileStart, (0, 0)),
+        ] {
+            editor.selection = Some(Selection {
+                start: (0, 0),
+                end: (0, 1),
+            });
+            let name = format!("{command:?}");
+            run(&mut editor, vec![command]);
+            assert_eq!(pos(&editor), expected, "{name}");
+            assert_eq!(sel(&editor), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn test_extend_selection_in_every_direction() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", numbered_lines(100).as_bytes());
+        let last = editor.buffer.line_count() - 1;
+        let tenth = editor.buffer.line_count() / 10;
+        let last_end = (last, editor.line_len(last));
+        let page = editor.view.screen_rows;
+        let start = (50, 3);
+
+        for (direction, end) in [
+            (Direction::Up, (49, 3)),
+            (Direction::Down, (51, 3)),
+            (Direction::Left, (50, 2)),
+            (Direction::Right, (50, 4)),
+            (Direction::Home, (50, 0)),
+            (Direction::End, (50, 8)),
+            (Direction::FileStart, (0, 0)),
+            (Direction::FileEnd, last_end),
+            (Direction::PageUp, (50 - page, 3)),
+            (Direction::PageDown, (50 + page, 3)),
+            (Direction::TenthUp, (50 - tenth, 3)),
+            (Direction::TenthDown, (50 + tenth, 3)),
+        ] {
+            editor.selection = None;
+            editor
+                .cursor
+                .set_position(&editor.buffer, &editor.view, start.0, start.1);
+            run(&mut editor, vec![Command::ExtendSelection(direction)]);
+            assert_eq!(sel(&editor), Some((start, end)), "{direction:?}");
+            assert_eq!(pos(&editor), end, "{direction:?}");
+        }
+    }
+
+    #[test]
+    fn test_select_all_and_selection_mode() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", b"ab\ncde");
+        run(&mut editor, vec![Command::SelectAll]);
+        assert_eq!(sel(&editor), Some(((0, 0), (1, 3))));
+        assert_eq!(pos(&editor), (1, 3));
+        assert_eq!(editor.get_selected_text(), "ab\ncde");
+
+        // 開啟選擇模式時建立空選取；ESC 一次剝一層：訊息 → 選取 → 搜尋模式
+        run(
+            &mut editor,
+            vec![Command::MoveHome, Command::ToggleSelectionMode],
+        );
+        assert!(editor.selection_mode);
+        assert_eq!(sel(&editor), Some(((1, 0), (1, 0))));
+        editor.search_mode = true;
+        run(&mut editor, vec![Command::ClearMessage]);
+        assert_eq!(editor.message, None);
+        assert!(editor.selection_mode && editor.search_mode);
+        run(&mut editor, vec![Command::ClearMessage]);
+        assert_eq!(sel(&editor), None);
+        assert!(!editor.selection_mode && editor.search_mode);
+        run(&mut editor, vec![Command::ClearMessage]);
+        assert!(!editor.search_mode);
+    }
+
+    #[test]
+    fn test_delete_line_and_selected_text() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", b"a\nb\nc\nd");
+        run(&mut editor, vec![Command::MoveDown, Command::DeleteLine]);
+        assert_eq!(text(&editor), "a\nc\nd");
+        assert_eq!(pos(&editor), (1, 0));
+        run(
+            &mut editor,
+            vec![Command::MoveToFileEnd, Command::DeleteLine],
+        );
+        assert_eq!(pos(&editor), (1, 0));
+        assert!(!text(&editor).contains('d'));
+
+        // 選取碰到的每一行都刪除
+        let mut editor = editor_with(&dir, "b.txt", b"a\nb\nc\n");
+        run(
+            &mut editor,
+            vec![
+                Command::ExtendSelection(Direction::Down),
+                Command::DeleteLine,
+            ],
+        );
+        assert_eq!(text(&editor), "c\n");
+        assert_eq!(sel(&editor), None);
+
+        // Insert / Backspace / Delete 遇到選取時取代或刪除選取
+        for (command, expected) in [
+            (Command::Insert('X'), "Xc\n"),
+            (Command::Backspace, "c\n"),
+            (Command::Delete, "c\n"),
+            (Command::PasteText("PQ".to_string()), "PQc\n"),
+        ] {
+            let mut editor = editor_with(&dir, "c.txt", b"abc\n");
+            run(
+                &mut editor,
+                vec![
+                    Command::ExtendSelection(Direction::Right),
+                    Command::ExtendSelection(Direction::Right),
+                    command,
+                ],
+            );
+            assert_eq!(text(&editor), expected);
+            assert_eq!(sel(&editor), None);
+        }
+    }
+
+    #[test]
+    fn test_block_comment_and_single_line_indent() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.rs", b"a\n// b\n");
+        let both = || Command::ExtendSelection(Direction::Down);
+        // 有任一行未註解：全部加上；已註解的行不重複加
+        run(&mut editor, vec![both(), Command::ToggleComment]);
+        assert_eq!(text(&editor), "// a\n// b\n");
+        assert_eq!(editor.message.as_deref(), Some("Added comments"));
+        assert_eq!(sel(&editor), Some(((0, 0), (1, 4))));
+        run(&mut editor, vec![Command::ToggleComment]);
+        assert_eq!(text(&editor), "a\nb\n");
+        assert_eq!(editor.message.as_deref(), Some("Removed comments"));
+
+        // 單行縮排在游標處插入；退位只刪游標前的空格
+        run(
+            &mut editor,
+            vec![Command::MoveToFileStart, Command::MoveEnd, Command::Indent],
+        );
+        assert_eq!(text(&editor), "a    \nb\n");
+        assert_eq!(pos(&editor), (0, 5));
+        run(&mut editor, vec![Command::MoveLeft, Command::Unindent]);
+        assert_eq!(text(&editor), "a \nb\n");
+        assert_eq!(pos(&editor), (0, 1));
+    }
+
+    #[test]
+    fn test_search_navigation_wraps_and_ends_on_edit() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", b"x\nx\nx\n");
+        editor.search.set_query("x".to_string());
+        editor.search.find_matches(&editor.buffer);
+        editor.search_mode = true;
+        run(&mut editor, vec![Command::FindPrev]);
+        assert_eq!(pos(&editor), (2, 0));
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("Match 3/3 (ESC to exit search mode)")
+        );
+        run(&mut editor, vec![Command::FindNext]);
+        assert_eq!(pos(&editor), (0, 0));
+        run(&mut editor, vec![Command::Insert('y')]);
+        assert!(!editor.search_mode);
+    }
+
+    #[test]
+    fn test_undo_and_redo_with_nothing_to_do() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", b"x\n");
+        run(&mut editor, vec![Command::Undo]);
+        assert_eq!(editor.message.as_deref(), Some("Nothing to undo"));
+        run(&mut editor, vec![Command::Redo]);
+        assert_eq!(editor.message.as_deref(), Some("Nothing to redo"));
+    }
+
+    #[test]
+    fn test_view_toggles_and_resize() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.rs", b"let x = 1;\n");
+        let shown = editor.view.show_line_numbers;
+        run(&mut editor, vec![Command::ToggleLineNumbers]);
+        assert_eq!(editor.view.show_line_numbers, !shown);
+
+        #[cfg(feature = "syntax-highlighting")]
+        {
+            assert!(editor.highlight_enabled);
+            run(&mut editor, vec![Command::ToggleSyntaxHighlight]);
+            assert!(!editor.highlight_enabled);
+            assert_eq!(
+                editor.message.as_deref(),
+                Some("Syntax Highlight: Disabled")
+            );
+            run(&mut editor, vec![Command::ToggleSyntaxHighlight]);
+            assert!(editor.highlight_enabled);
+        }
+
+        // 沒有終端機時（如 CI）查不到尺寸，命令回報錯誤且不改變畫面
+        let before = (editor.view.screen_cols, editor.view.screen_rows);
+        let resized = editor.handle_command(Command::Resize);
+        match crossterm::terminal::size() {
+            Ok((cols, rows)) => {
+                resized.unwrap();
+                assert_eq!(editor.terminal.size(), (cols, rows));
+                assert_eq!(editor.view.screen_cols, cols as usize);
+                assert_eq!(editor.view.screen_rows, rows.saturating_sub(1) as usize);
+            }
+            Err(_) => {
+                assert!(resized.is_err());
+                assert_eq!((editor.view.screen_cols, editor.view.screen_rows), before);
+            }
+        }
     }
 }
