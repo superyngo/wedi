@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-23
 
+- refactor: remove the wedi library target, record where syntaxes.bin came from (B29, B31). Code that
+  used `wedi::wedi_core` should depend on `wedi-core` directly
 - test: cover the find, go-to-line and encoding commands; split View::render. No behavior change;
   terminal output is byte-identical before and after (B28, B24)
 - refactor: split dispatch_command into one method per command. No behavior change (B23)

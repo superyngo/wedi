@@ -98,4 +98,5 @@ differ at Ctrl+S (`changed_on_disk`), or decoding was lossy, the first press onl
 ## Assets
 
 `crates/wedi-core/assets/syntaxes.bin` — bat's serialized syntax set (219 syntaxes; MIT / Apache-2.0),
+byte-identical to `assets/syntaxes.bin` at bat tag `v0.26.0` (git blob `3e3ab9708975`),
 embedded via `include_bytes!` in `highlight::engine`.
