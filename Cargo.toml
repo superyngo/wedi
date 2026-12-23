@@ -18,7 +18,7 @@ description = "A cross-platform minimalist lightweight CLI text editor"
 
 [dependencies]
 wedi-core = { path = "crates/wedi-core", version = "0.10.1", default-features = false }
-crossterm = "0.27"
+crossterm = "0.29"
 pico-args = "0.5"      # CLI 參數解析
 anyhow = "1.0"          # 錯誤處理
 encoding_rs = "0.8"     # 編碼處理

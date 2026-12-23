@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-23
 
+- chore: update crossterm to 0.29
 - chore: update unicode-width to 0.2. Rare scripts, combining marks, newer emoji and symbols such as
   `☰` now take the columns current Unicode gives them; common CJK text is unchanged
 - refactor: use std LazyLock instead of once_cell
