@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.11.0] - 2026-12-23
+
 ### 2026-12-23
 
 - fix: show the tag's notes on the GitHub Release page instead of the release commit's subject (B36)
