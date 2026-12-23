@@ -9,9 +9,9 @@
 
 use crate::utils::visible_text;
 use anyhow::{Context, Result};
-use once_cell::sync::Lazy;
 use std::fmt::Write;
 use std::path::Path;
+use std::sync::LazyLock;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::{Color, HighlightState, Style, Theme, ThemeSet};
 use syntect::parsing::{ParseState, SyntaxReference, SyntaxSet};
@@ -24,11 +24,11 @@ use syntect::parsing::{ParseState, SyntaxReference, SyntaxSet};
 const SERIALIZED_SYNTAX_SET: &[u8] = include_bytes!("../../assets/syntaxes.bin");
 
 /// 全域語法集（延遲載入）
-static SYNTAX_SET: Lazy<SyntaxSet> =
-    Lazy::new(|| load_syntax_set().expect("Failed to load embedded syntax set"));
+static SYNTAX_SET: LazyLock<SyntaxSet> =
+    LazyLock::new(|| load_syntax_set().expect("Failed to load embedded syntax set"));
 
 /// 全域主題集（使用 syntect 內建主題）
-static THEME_SET: Lazy<ThemeSet> = Lazy::new(ThemeSet::load_defaults);
+static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
 /// 載入語法集（未壓縮版本）
 fn load_syntax_set() -> Result<SyntaxSet> {

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-23
 
+- refactor: use std LazyLock instead of once_cell
 - chore: drop the unused serde dependency
 - refactor: remove the wedi library target, record where syntaxes.bin came from (B29, B31). Code that
   used `wedi::wedi_core` should depend on `wedi-core` directly

@@ -708,7 +708,6 @@ dependencies = [
  "bincode",
  "crossterm",
  "encoding_rs",
- "once_cell",
  "ropey",
  "syntect",
  "tempfile",
