@@ -542,25 +542,30 @@ impl Editor {
                 self.selection = None;
             }
         } else {
-            // 記錄是否在最後一行
-            let was_last_line = self.cursor.row == self.buffer.line_count() - 1;
-
-            self.buffer.delete_line(self.cursor.row);
-            self.view.invalidate_cache();
-
-            // 如果刪除的是最後一行且不是唯一一行，光標上移
-            if was_last_line && self.cursor.row > 0 {
-                self.cursor.row -= 1;
-            }
-
-            // 確保光標在有效範圍內
-            if self.cursor.row >= self.buffer.line_count() && self.buffer.line_count() > 0 {
-                self.cursor.row = self.buffer.line_count() - 1;
-            }
-
-            self.cursor.reset_to_line_start();
+            self.delete_current_line();
         }
         self.selection_mode = false; // 刪除後關閉選擇模式
+    }
+
+    /// 刪除游標所在的整行，游標移到接替該行的行首
+    fn delete_current_line(&mut self) {
+        // 記錄是否在最後一行
+        let was_last_line = self.cursor.row == self.buffer.line_count() - 1;
+
+        self.buffer.delete_line(self.cursor.row);
+        self.view.invalidate_cache();
+
+        // 如果刪除的是最後一行且不是唯一一行，光標上移
+        if was_last_line && self.cursor.row > 0 {
+            self.cursor.row -= 1;
+        }
+
+        // 確保光標在有效範圍內
+        if self.cursor.row >= self.buffer.line_count() && self.buffer.line_count() > 0 {
+            self.cursor.row = self.buffer.line_count() - 1;
+        }
+
+        self.cursor.reset_to_line_start();
     }
 
     fn undo(&mut self) {
@@ -1074,23 +1079,7 @@ impl Editor {
         if self.has_selection() {
             self.delete_selection();
         } else {
-            // 記錄是否在最後一行
-            let was_last_line = self.cursor.row == self.buffer.line_count() - 1;
-
-            self.buffer.delete_line(self.cursor.row);
-            self.view.invalidate_cache();
-
-            // 如果刪除的是最後一行且不是唯一一行，光標上移
-            if was_last_line && self.cursor.row > 0 {
-                self.cursor.row -= 1;
-            }
-
-            // 確保光標在有效範圍內
-            if self.cursor.row >= self.buffer.line_count() && self.buffer.line_count() > 0 {
-                self.cursor.row = self.buffer.line_count() - 1;
-            }
-
-            self.cursor.reset_to_line_start();
+            self.delete_current_line();
         }
 
         // 剪切後關閉選擇模式
@@ -2165,6 +2154,27 @@ mod tests {
         assert!(!editor.selection_mode && editor.search_mode);
         run(&mut editor, vec![Command::ClearMessage]);
         assert!(!editor.search_mode);
+    }
+
+    #[test]
+    fn test_cut_and_delete_line_leave_the_same_state() {
+        let dir = TempDir::new().unwrap();
+        for (content, row, want, want_row) in [
+            ("a\nb\nc", 1, "a\nc", 1),
+            ("a\nb\nc\n", 0, "b\nc\n", 0),
+            ("a\nb\n", 2, "a\nb\n", 1),
+            ("abc", 0, "", 0),
+            ("", 0, "", 0),
+        ] {
+            for command in [Command::CutInternal, Command::DeleteLine] {
+                let mut editor = editor_with(&dir, "a.txt", content.as_bytes());
+                let mut commands = vec![Command::MoveDown; row];
+                commands.extend([Command::MoveEnd, command.clone()]);
+                run(&mut editor, commands);
+                assert_eq!(text(&editor), want, "{content:?} {command:?}");
+                assert_eq!(pos(&editor), (want_row, 0), "{content:?} {command:?}");
+            }
+        }
     }
 
     #[test]

@@ -1,5 +1,4 @@
 // 搜索功能
-// 這個模組將在後續階段實現
 
 use crate::buffer::RopeBuffer;
 

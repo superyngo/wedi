@@ -139,6 +139,9 @@ impl ClipboardManager {
         }
     }
 
+    #[deprecated(
+        note = "always returns true; check the result of `get_text` or `set_text` instead"
+    )]
     pub fn is_available(&self) -> bool {
         true // 自製實現總是可用的
     }

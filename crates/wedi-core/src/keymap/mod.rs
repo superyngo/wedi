@@ -10,20 +10,21 @@ use std::collections::HashMap;
 /// 可自訂的快捷鍵對映
 #[derive(Default)]
 pub struct Keymap {
-    bindings: HashMap<(KeyCode, KeyModifiers), Command>,
+    // None 表示已解除：不再回退到內建綁定
+    bindings: HashMap<(KeyCode, KeyModifiers), Option<Command>>,
     selection_overrides: HashMap<(KeyCode, KeyModifiers), Command>,
 }
 
 impl Keymap {
     /// 綁定快捷鍵到命令
     pub fn bind(&mut self, key: KeyCode, modifiers: KeyModifiers, command: Command) -> &mut Self {
-        self.bindings.insert((key, modifiers), command);
+        self.bindings.insert((key, modifiers), Some(command));
         self
     }
 
-    /// 解除快捷鍵綁定
+    /// 解除快捷鍵綁定，包括內建的綁定
     pub fn unbind(&mut self, key: KeyCode, modifiers: KeyModifiers) -> &mut Self {
-        self.bindings.remove(&(key, modifiers));
+        self.bindings.insert((key, modifiers), None);
         self
     }
 
@@ -49,7 +50,7 @@ impl Keymap {
 
         // 查詢普通綁定
         if let Some(cmd) = self.bindings.get(&(event.code, event.modifiers)) {
-            return Some(cmd.clone());
+            return cmd.clone();
         }
 
         // 回退到原有的硬編碼邏輯（向後相容）
@@ -77,7 +78,12 @@ mod tests {
         keymap.unbind(KeyCode::Char('q'), KeyModifiers::CONTROL);
 
         let event = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
-        // 應該回退到原有綁定
-        assert_eq!(keymap.get_command(event, false), Some(Command::Quit));
+        // 內建綁定也一併關閉
+        assert_eq!(keymap.get_command(event, false), None);
+        // 其他按鍵不受影響，重新綁定後恢復
+        let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        assert_eq!(keymap.get_command(save, false), Some(Command::Save));
+        keymap.bind(KeyCode::Char('q'), KeyModifiers::CONTROL, Command::Undo);
+        assert_eq!(keymap.get_command(event, false), Some(Command::Undo));
     }
 }

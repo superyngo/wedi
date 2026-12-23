@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that send those for Backspace and Enter (B44)
 - fix: show text at once after a far jump in a highlighted file. Ctrl+End in 100,000 lines blocked for
   seconds; the text now appears without color first, is colored a few seconds later, and keys work meanwhile (B46)
+- refactor: remove duplicate code and state the minimum Rust version, 1.87 (B47)
+  - `wedi-core`: `Keymap::unbind` also turns off built-in keys; `ClipboardManager::is_available` is
+    deprecated, since it always returned true
 
 ## [v0.10.2] - 2026-12-23
 

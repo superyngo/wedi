@@ -1,5 +1,4 @@
 // 註解處理
-// 這個模組將在後續階段實現
 
 use std::path::Path;
 
@@ -50,37 +49,10 @@ impl CommentHandler {
     }
 
     pub fn toggle_line_comment(&self, line: &str) -> Option<String> {
-        match &self.style {
-            Some(CommentStyle::Line(prefix)) => {
-                let trimmed = line.trim_start();
-
-                // 檢查是否已有註解（註解符號後面可能有或沒有空格）
-                if trimmed.starts_with(prefix) {
-                    // 取消註解：移除 "prefix " 或 "prefix"
-                    let after_prefix = trimmed.strip_prefix(prefix)?;
-                    let uncommented = if after_prefix.starts_with(' ') {
-                        after_prefix.strip_prefix(' ').unwrap_or(after_prefix)
-                    } else {
-                        after_prefix
-                    };
-
-                    // 如果取消註解後是空字串，不保留前導空格
-                    if uncommented.is_empty() {
-                        Some(String::new())
-                    } else {
-                        Some(format!("{}{}", leading_ws(line), uncommented))
-                    }
-                } else {
-                    // 添加註解：一律使用 "prefix "
-                    // 如果是空行（trimmed 為空），不保留前導空格
-                    if trimmed.is_empty() {
-                        Some(format!("{} ", prefix))
-                    } else {
-                        Some(format!("{}{} {}", leading_ws(line), prefix, trimmed))
-                    }
-                }
-            }
-            _ => None,
+        if self.is_commented(line) {
+            self.remove_comment(line)
+        } else {
+            self.add_comment(line)
         }
     }
 
@@ -154,4 +126,34 @@ impl Default for CommentHandler {
 /// 行首空白（原樣保留 Tab 與空格）
 fn leading_ws(line: &str) -> &str {
     &line[..line.len() - line.trim_start().len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_toggle_line_comment() {
+        let mut handler = CommentHandler::new();
+        assert_eq!(handler.toggle_line_comment("a"), None);
+        handler.detect_from_path(Path::new("t.rs"));
+        for (line, want) in [
+            ("a", "// a"),
+            ("\t  a ", "\t  // a "),
+            ("", "// "),
+            ("   ", "// "),
+            ("  // a", "  a"),
+            ("  //a", "  a"),
+            ("//  a", " a"),
+            ("  //", ""),
+            ("  // ", ""),
+            ("/// a", "/ a"),
+        ] {
+            assert_eq!(
+                handler.toggle_line_comment(line).as_deref(),
+                Some(want),
+                "{line:?}"
+            );
+        }
+    }
 }

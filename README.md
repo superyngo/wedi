@@ -95,7 +95,7 @@ mv wedi ~/.local/bin/
 
 #### From Source
 
-If you prefer to build from source, ensure you have [Rust](https://rustup.rs/) installed:
+If you prefer to build from source, ensure you have [Rust](https://rustup.rs/) 1.87 or later installed:
 
 ```bash
 # Clone the repository

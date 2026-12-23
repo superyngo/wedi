@@ -5,6 +5,7 @@ members = ["crates/wedi-core", "."]
 [workspace.package]
 version = "0.10.2"
 edition = "2021"
+rust-version = "1.87"
 authors = ["wen"]
 license = "MIT"
 
@@ -12,6 +13,7 @@ license = "MIT"
 name = "wedi"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "A cross-platform minimalist lightweight CLI text editor"
