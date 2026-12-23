@@ -30,7 +30,7 @@ unused `EditorConfig` and `ScreenLayout` were then removed (backlog B20, B21).
 |---|---|---|
 | `buffer` | `RopeBuffer`, `History`, `Action`, `EncodingConfig`, `parse_encoding_label` | Rope text storage, file I/O with encoding, undo/redo |
 | `cursor` | `Cursor` | Logical cursor position |
-| `view` | `View`, `LineLayout`, `SearchHighlight` | Rendering, **Visual line** layout, scrolling, line numbers, **Display mode** |
+| `view` | `View`, `LineLayout`, `SearchHighlight` | Rendering, **Visual line** layout, scrolling by visual line (`offset_row` + `offset_visual`), line numbers, **Display mode** |
 | `keymap` | `Command`, `Keymap`, `handle_key_event` | Key event → **Command**; `Keymap` supports custom `bind` / `bind_selection` for embedders |
 | `search` | `Search` | Query and match list |
 | `comment` | `CommentHandler` | Comment prefix by file type |

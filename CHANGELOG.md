@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - encodings that can't be decoded, such as `iso-2022-kr`, are refused
 - fix: only LF, CRLF and CR end a line. Form feed, U+2028 and similar characters now stay inside
   the line; typing after End landed on the next line and copying added a newline (B43)
+- fix: scroll wrapped text by screen row. A line taller than the screen couldn't be seen past
+  its first screen, and typing there was blind (B38)
+  - changed: Page Up / Page Down move one screen of rows; they used to skip the rest of a long line
+  - changed: the top of the screen can be the middle of a line; the line number shows only on its first row
+  - fix: after a far jump into wrapped text, the target line is on screen right away
 
 ## [v0.10.2] - 2026-12-23
 

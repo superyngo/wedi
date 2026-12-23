@@ -1910,6 +1910,34 @@ mod tests {
         }
     }
 
+    /// 捲動後，斷言光標的視覺行在畫面內，且回報的位置就是它實際繪製的那一列
+    fn assert_cursor_on_screen(editor: &mut Editor, context: &str) {
+        let Editor {
+            view,
+            buffer,
+            cursor,
+            ..
+        } = editor;
+        view.scroll_if_needed(cursor, buffer, false);
+        // 不用快取重算每一行的高度
+        let width = view.get_available_width(buffer);
+        let rows_before = |row: usize| -> usize {
+            (0..row)
+                .map(|r| {
+                    let layout = wedi_core::view::LineLayout::new(buffer, r, width, view.wrap_mode);
+                    layout.map_or(1, |l| l.visual_height)
+                })
+                .sum()
+        };
+        let top = rows_before(view.offset_row) + view.offset_visual;
+        assert!(top < rows_before(view.offset_row + 1), "{context}: 頂端");
+        let here = rows_before(cursor.row) + cursor.visual_line_index;
+        let y = view.get_cursor_visual_position(cursor, buffer).1;
+        assert_eq!(here.checked_sub(top), Some(y), "{context}: 游標列");
+        // 游標下方保留一列（畫面夠高時）
+        assert!(y <= view.screen_rows.saturating_sub(2), "{context}: y={y}");
+    }
+
     #[test]
     fn test_extend_selection_in_every_direction() {
         let dir = TempDir::new().unwrap();

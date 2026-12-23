@@ -153,6 +153,7 @@ fn slice_visible_text(text: &str, start_col: usize, width: usize) -> String {
 
 pub struct View {
     pub offset_row: usize, // 視窗頂部顯示的行號（邏輯行）
+    pub offset_visual: usize, // 頂部邏輯行捲出畫面上方的視覺行數（單行模式為 0）
     pub offset_col: usize, // 水平偏移（單行模式用）
     pub show_line_numbers: bool,
     pub wrap_mode: bool, // 換行模式（true=多行換行, false=單行水平滾動）
@@ -178,6 +179,7 @@ impl View {
 
         Self {
             offset_row: 0,
+            offset_visual: 0,
             offset_col: 0,
             show_line_numbers: true,
             wrap_mode: true,
@@ -204,6 +206,7 @@ impl View {
 
         Self {
             offset_row: 0,
+            offset_visual: 0,
             offset_col: 0,
             show_line_numbers: true,
             wrap_mode: true,
@@ -294,29 +297,10 @@ impl View {
         let mut file_row = self.offset_row;
 
         while screen_row < self.screen_rows && file_row < buffer.line_count() {
-            queue!(stdout, cursor::MoveTo(0, screen_row as u16))?;
-
-            if self.show_line_numbers {
-                let line_num = format!("{:>width$} ", file_row + 1, width = line_num_width - 1);
-                queue!(stdout, style::SetForegroundColor(Color::DarkGrey))?;
-                queue!(stdout, style::Print(&line_num))?;
-                queue!(stdout, style::ResetColor)?;
-            }
-
             // 先補上快取，之後以參照借用，不必每行複製 LineLayout
-            let cache_index = file_row.saturating_sub(self.offset_row);
-            if cache_index < self.line_layout_cache.len()
-                && self.line_layout_cache[cache_index].is_none()
-            {
-                self.line_layout_cache[cache_index] =
-                    LineLayout::new(buffer, file_row, available_width, self.wrap_mode);
-            }
+            self.fill_layout_cache(buffer, file_row);
             let uncached;
-            let layout: &LineLayout = match self
-                .line_layout_cache
-                .get(cache_index)
-                .and_then(|l| l.as_ref())
-            {
+            let layout: &LineLayout = match self.cached_layout(file_row) {
                 Some(layout) => layout,
                 None => {
                     // 空行或超出範圍
@@ -345,32 +329,56 @@ impl View {
                     from..to
                 });
 
-            for (visual_idx, visual_line) in layout.visual_lines.iter().enumerate() {
+            // 頂端行捲出畫面上方的視覺行不畫
+            let hidden = if file_row == self.offset_row {
+                self.offset_visual
+            } else {
+                0
+            };
+            let hidden_cols = layout
+                .visual_lines
+                .iter()
+                .take(hidden)
+                .map(|line| visual_width(line))
+                .sum();
+            // 先切出可見的一段，長行才不必每列都從行首掃描
+            #[cfg(feature = "syntax-highlighting")]
+            let visible = highlighted.filter(|_| hidden > 0).map(|line| {
+                slice_ansi_text(line, hidden_cols, self.screen_rows * self.screen_cols)
+            });
+            #[cfg(feature = "syntax-highlighting")]
+            let (highlighted, highlighted_from) = match &visible {
+                Some(visible) => (Some(visible), hidden_cols),
+                None => (highlighted, 0),
+            };
+
+            let mut next_col = hidden_cols;
+            for (visual_idx, visual_line) in layout.visual_lines.iter().enumerate().skip(hidden) {
+                // 這個 visual_line 在邏輯行中的視覺起始位置
+                let start_col = next_col;
+                next_col += visual_width(visual_line);
+                if visual_idx > hidden {
+                    screen_row += 1;
+                }
                 if screen_row >= self.screen_rows {
                     break;
                 }
+                queue!(stdout, cursor::MoveTo(0, screen_row as u16))?;
 
-                if visual_idx > 0 {
-                    screen_row += 1;
-                    if screen_row >= self.screen_rows {
-                        break;
-                    }
-                    queue!(stdout, cursor::MoveTo(0, screen_row as u16))?;
-
-                    if self.show_line_numbers {
+                if self.show_line_numbers {
+                    // 行號只標在第一個視覺行
+                    if visual_idx == 0 {
+                        let line_num =
+                            format!("{:>width$} ", file_row + 1, width = line_num_width - 1);
+                        queue!(stdout, style::SetForegroundColor(Color::DarkGrey))?;
+                        queue!(stdout, style::Print(&line_num))?;
+                        queue!(stdout, style::ResetColor)?;
+                    } else {
                         for _ in 0..line_num_width {
                             queue!(stdout, style::Print(" "))?;
                         }
                     }
                 }
-
-                // 這個 visual_line 在邏輯行中的視覺起始位置
-                let start_col: usize = layout
-                    .visual_lines
-                    .iter()
-                    .take(visual_idx)
-                    .map(|line| visual_width(line))
-                    .sum();
 
                 if row_selection.is_some() || !row_matches.is_empty() {
                     self.draw_marked_line(
@@ -392,7 +400,11 @@ impl View {
                     #[cfg(feature = "syntax-highlighting")]
                     let text = highlighted.map_or_else(plain, |line| {
                         if self.wrap_mode {
-                            slice_ansi_text(line, start_col, visual_width(visual_line))
+                            slice_ansi_text(
+                                line,
+                                start_col - highlighted_from,
+                                visual_width(visual_line),
+                            )
                         } else {
                             slice_ansi_text(line, self.offset_col, available_width)
                         }
@@ -522,76 +534,95 @@ impl View {
         // 水平滾動（單行模式）
         self.scroll_horizontal_if_needed(cursor, buffer);
 
-        // 向上滾動
-        if cursor.row < self.offset_row {
-            self.offset_row = cursor.row;
-            self.invalidate_cache();
+        // 編輯、調整尺寸或切換模式後，頂端行可能變矮
+        self.fill_layout_cache(buffer, self.offset_row);
+        self.offset_visual = self
+            .offset_visual
+            .min(self.visual_height(buffer, self.offset_row) - 1);
+
+        self.fill_layout_cache(buffer, cursor.row);
+        let cursor_visual = cursor
+            .visual_line_index
+            .min(self.visual_height(buffer, cursor.row) - 1);
+        let target = (cursor.row, cursor_visual);
+
+        // 向上滾動：光標的視覺行成為頂端
+        if target < (self.offset_row, self.offset_visual) {
+            self.set_top(target);
             return;
         }
 
         let effective_rows = self.get_effective_screen_rows(has_debug_ruler);
 
-        // 大幅跳轉優化：如果跳轉距離超過 3 個螢幕高度，直接設置 offset_row
-        // 這避免了計算中間所有行的視覺高度，大幅提升大文件跳轉性能
-        let jump_threshold = effective_rows * 3;
-        let distance = cursor.row.saturating_sub(self.offset_row);
-
-        if distance > jump_threshold {
-            // 將 offset_row 設置為讓光標位於螢幕中間偏上的位置
-            // 這樣用戶可以看到光標上下文，體驗更好
-            self.offset_row = cursor.row.saturating_sub(effective_rows / 3);
-            self.invalidate_cache();
-            return;
-        }
-
-        // 計算目前 offset_row ~ cursor.row 的視覺高度
-        let mut visual_offset = 0;
-        let available_width = self.get_available_width(buffer);
-
-        for row in self.offset_row..=cursor.row {
-            let cache_index = row.saturating_sub(self.offset_row);
-            if let Some(Some(layout)) = self.line_layout_cache.get(cache_index) {
-                visual_offset += layout.visual_height;
-            } else if let Some(layout) =
-                LineLayout::new(buffer, row, available_width, self.wrap_mode)
-            {
-                visual_offset += layout.visual_height;
-                if cache_index < self.line_layout_cache.len() {
-                    self.line_layout_cache[cache_index] = Some(layout);
-                }
+        // 大幅跳轉優化：如果跳轉距離超過 3 個螢幕高度，不計算中間所有行的視覺高度，
+        // 直接讓光標位於螢幕中間偏上的位置，這樣用戶可以看到光標上下文
+        let rows_above = if cursor.row - self.offset_row > effective_rows * 3 {
+            effective_rows / 3
+        } else {
+            // 光標下方保留一列
+            let max_above = effective_rows.saturating_sub(2);
+            for row in self.offset_row..cursor.row {
+                self.fill_layout_cache(buffer, row);
             }
-        }
-
-        // 如果沒超出螢幕，就不用動
-        if visual_offset < effective_rows {
-            return;
-        }
-
-        // 向下推 offset_row，每次扣掉最上面那一行的視覺高度
-        while self.offset_row < cursor.row && visual_offset >= effective_rows {
-            let top_layout_opt = self
-                .line_layout_cache
-                .first()
-                .and_then(|l| l.as_ref())
-                .cloned();
-
-            if let Some(layout) = top_layout_opt {
-                visual_offset = visual_offset.saturating_sub(layout.visual_height);
-            } else if let Some(layout) =
-                LineLayout::new(buffer, self.offset_row, available_width, self.wrap_mode)
-            {
-                visual_offset = visual_offset.saturating_sub(layout.visual_height);
-                if !self.line_layout_cache.is_empty() {
-                    self.line_layout_cache[0] = Some(layout);
-                }
+            if self.rows_from_top(buffer, target) <= max_above {
+                return;
             }
+            max_above
+        };
+        self.set_top(self.visual_row_above(buffer, target, rows_above));
+    }
 
-            self.offset_row += 1;
-
-            if !self.line_layout_cache.is_empty() {
-                self.line_layout_cache.remove(0);
-                self.line_layout_cache.push(None);
+    /// 設定畫面頂端的 (邏輯行, 視覺行)，保留仍在快取範圍內的行佈局
+    fn set_top(&mut self, (row, visual): (usize, usize)) {
+        match row.checked_sub(self.offset_row) {
+            Some(n) if n < self.line_layout_cache.len() => {
+                self.line_layout_cache[..n].fill(None);
+                self.line_layout_cache.rotate_left(n);
             }
+            _ => self.invalidate_cache(),
+        }
+        self.offset_row = row;
+        self.offset_visual = visual;
+    }
+
+    /// 從畫面頂端到 (邏輯行, 視覺行) 的視覺行數；目標不可在頂端之上
+    fn rows_from_top(&self, buffer: &RopeBuffer, (row, visual): (usize, usize)) -> usize {
+        let above: usize = (self.offset_row..row)
+            .map(|r| self.visual_height(buffer, r))
+            .sum();
+        (above + visual).saturating_sub(self.offset_visual)
+    }
+
+    /// 從 (邏輯行, 視覺行) 往上 count 個視覺行的位置，最多到檔案開頭
+    pub(crate) fn visual_row_above(
+        &self,
+        buffer: &RopeBuffer,
+        (mut row, mut visual): (usize, usize),
+        mut count: usize,
+    ) -> (usize, usize) {
+        while count > visual && row > 0 {
+            count -= visual + 1;
+            row -= 1;
+            visual = self.visual_height(buffer, row) - 1;
+        }
+        (row, visual.saturating_sub(count))
+    }
+
+    /// 從 (邏輯行, 視覺行) 往下 count 個視覺行的位置，最多到檔案的最後一個視覺行
+    pub(crate) fn visual_row_below(
+        &self,
+        buffer: &RopeBuffer,
+        (mut row, mut visual): (usize, usize),
+        mut count: usize,
+    ) -> (usize, usize) {
+        loop {
+            let last = self.visual_height(buffer, row) - 1;
+            if visual + count <= last || row + 1 >= buffer.line_count() {
+                return (row, (visual + count).min(last));
+            }
+            count -= last + 1 - visual;
+            row += 1;
+            visual = 0;
         }
     }
 
@@ -782,6 +813,32 @@ impl View {
         self.line_layout_cache.get(cache_index)?.as_ref()
     }
 
+    /// 補上該行的快取；不在快取範圍內則不動作
+    fn fill_layout_cache(&mut self, buffer: &RopeBuffer, row: usize) {
+        let available_width = self.get_available_width(buffer);
+        let Some(cache_index) = row.checked_sub(self.offset_row) else {
+            return;
+        };
+        if let Some(slot @ None) = self.line_layout_cache.get_mut(cache_index) {
+            *slot = LineLayout::new(buffer, row, available_width, self.wrap_mode);
+        }
+    }
+
+    /// 該邏輯行佔幾個視覺行（至少 1）
+    fn visual_height(&self, buffer: &RopeBuffer, row: usize) -> usize {
+        // 只需要高度：優先借用快取，不複製 LineLayout
+        match self.cached_layout(row) {
+            Some(layout) => layout.visual_height,
+            None => LineLayout::new(
+                buffer,
+                row,
+                self.get_available_width(buffer),
+                self.wrap_mode,
+            )
+            .map_or(1, |layout| layout.visual_height),
+        }
+    }
+
     /// 計算指定邏輯行的視覺行分割（給其他模組用，不依賴 cache 也可以）
     pub fn calculate_visual_lines_for_row(&self, buffer: &RopeBuffer, row: usize) -> Vec<String> {
         if row >= buffer.line_count() {
@@ -916,33 +973,10 @@ impl View {
     ) -> (usize, usize) {
         let line_num_width = self.calculate_line_number_width(buffer);
 
-        // 計算cursor所在的螢幕行
-        let mut screen_y = 0;
-        let mut file_row = self.offset_row;
-
-        while file_row < cursor.row && screen_y < self.screen_rows {
-            let cache_index = file_row.saturating_sub(self.offset_row);
-            // 只需要高度：優先借用快取，不複製 LineLayout
-            let height = match self.line_layout_cache.get(cache_index) {
-                Some(Some(layout)) => layout.visual_height,
-                _ => LineLayout::new(
-                    buffer,
-                    file_row,
-                    self.get_available_width(buffer),
-                    self.wrap_mode,
-                )
-                .map_or(1, |layout| layout.visual_height),
-            };
-
-            screen_y += height;
-            file_row += 1;
-        }
-
-        // 添加cursor行內的視覺行偏移
-        screen_y += cursor.visual_line_index;
-
-        // 如果超出螢幕，返回最後一行
-        let screen_y = screen_y.min(self.screen_rows.saturating_sub(1));
+        // 計算cursor所在的螢幕行；scroll_if_needed 保證它在畫面內，超出時返回最後一行
+        let screen_y = self
+            .rows_from_top(buffer, (cursor.row, cursor.visual_line_index))
+            .min(self.screen_rows.saturating_sub(1));
 
         // 計算cursor在視覺行內的x位置
         let visual_lines = self.calculate_visual_lines_for_row(buffer, cursor.row);
