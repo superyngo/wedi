@@ -9,6 +9,7 @@ last checked against the tree — not when it was opened.
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
+| B35 | 2026-12-23 | 2026-12-23 | P3 | The "Unsupported encoding" error doesn't say which encodings are accepted (owner request) | `parse_single_encoding` in `src/main.rs`, `Editor::prompt_change_encoding` in `src/editor.rs` | S | `wedi -f utf x` and Ctrl+E with `utf` both list the main encodings |
 
 ## Pending verification
 
@@ -16,7 +17,6 @@ Landed, but the check needs a platform or pipeline not available locally.
 
 | Item | Closed by | Verifies when | Fallback |
 |---|---|---|---|
-| B22 `windows-sys` clipboard, code page and console calls. Compiled and unit-tested by Windows CI, but no test uses the real Windows clipboard | `6dc0102` `refactor: use windows-sys instead of winapi` (2026-12-23) | Copy and paste, including CJK text, works in wedi on Windows | Previous `winapi` calls are in git history |
 | B18 clipboard fallback and AltGr (audit F19, F20). `pipe_to`/`read_from` treat a non-zero exit as failure; Windows checks `OpenClipboard`/`SetClipboardData`; Editor falls back to the internal clipboard with a message; `CONTROL\|ALT` + non-letter char inserts. Verified on macOS (normal and with no clipboard tools on `PATH`) | `c6493cc` `fix: fall back to the internal clipboard when the system one fails` (2026-09-24) | Copy/paste over SSH on Linux falls back internally; AltGr+Q types `@` on a German Windows layout | Unit tests in `clipboard.rs` and `bindings.rs` (Linux runs them in CI) |
 
 ## Awaiting external
@@ -73,6 +73,6 @@ Known, deliberately not scheduled.
 | B24 | Clippy leads handled one by one. Fixed: `View::render` split (byte-identical terminal output before and after), `unused_self` ×3, `redundant_clone`. Declined: `too_many_lines` on `handle_key_event`, `get_system_ansi_encoding` and `get_help_sections` (flat tables), `View::render` and `show_help` (linear drawing code, no longer complex); `match_same_arms` in key and comment tables (one line per key reads better) | `f9b8be4` `test: cover the find, go-to-line and encoding commands; split View::render` (2026-12-23) |
 | B29 | `src/lib.rs` only re-exported `wedi_core`, and crates.io lists no reverse dependencies for `wedi`. Removed; library users depend on `wedi-core` | `f888ae2` `refactor: remove the wedi library target, record where syntaxes.bin came from` (2026-12-23) |
 | B31 | `syntaxes.bin` is byte-identical to bat `v0.26.0` (git blob `3e3ab9708975`), recorded in ARCHITECTURE.md Assets. It was first added 2025-11-27 (`21a09aa`), not 2026-01-12 | `f888ae2` `refactor: remove the wedi library target, record where syntaxes.bin came from` (2026-12-23) |
-| B22 | Dependency drift. `crossterm` 0.29, `unicode-width` 0.2, `once_cell` → `LazyLock`, `serde` dropped, `winapi` → `windows-sys` 0.61, one commit each. `ropey` 2 is a beta and stays out. CI is green on Linux, Windows and macOS | `6dc0102` `refactor: use windows-sys instead of winapi` (2026-12-23) |
+| B22 | Dependency drift. `crossterm` 0.29, `unicode-width` 0.2, `once_cell` → `LazyLock`, `serde` dropped, `winapi` → `windows-sys` 0.61, one commit each. `ropey` 2 is a beta and stays out. CI is green on Linux, Windows and macOS. The owner confirmed on a real Windows machine (2026-12-23): copy and paste with Chinese text, and a Big5 file opened without an encoding option under code page 950 | `6dc0102` `refactor: use windows-sys instead of winapi` (2026-12-23) |
 | B33 | Go to line, Cut, Paste, Select all, Tab/Shift+Tab and comment toggling left `Cursor::visual_line_index` stale, so on wrapped lines the cursor was drawn on the wrong row. They now resync it; uncommenting also keeps the cursor inside the shortened line | `a041263` `fix: draw the cursor on the right row after commands on wrapped lines` (2026-12-23) |
 | B34 | Ctrl+E on a file deleted or moved on disk replaced the text with an empty buffer and cleared undo. It now reports an error and keeps both; a new file that was never saved keeps its text and only changes encoding | `fix: keep the text when changing the encoding of a file that is gone from disk` (2026-12-23) |
