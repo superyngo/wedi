@@ -9,7 +9,7 @@ last checked against the tree — not when it was opened.
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
-| B36 | 2026-12-23 | 2026-12-23 | P3 | The GitHub Release page shows the release commit's subject instead of the tag's notes. Likely cause, not confirmed: `actions/checkout@v4` leaves a lightweight tag in the runner, so `git tag -l --format='%(contents)'` prints the commit message | v0.10.2's page said `chore: release v0.10.2` although the tag is annotated; its notes were added by hand. `Get tag message` step in `.github/workflows/release.yml` | S | The next release's page shows the tag's notes without a manual edit |
+| B36 | 2026-12-23 | 2026-12-23 | P3 | The GitHub Release page shows the release commit's subject instead of the tag's notes. Cause: `actions/checkout@v4` fetches the annotated tag, then overwrites it with `+<commit sha>:refs/tags/<tag>`, so `git tag -l --format='%(contents)'` prints the commit message. Fetching the tag again with `--force` before reading it restores the notes | v0.10.2's page said `chore: release v0.10.2` although the tag is annotated; its notes were added by hand. Both fetches are in the log of run 51223206846, and running them in a fresh clone gives the same result. `Get tag message` step in `.github/workflows/release.yml` | S | The next release's page shows the tag's notes without a manual edit |
 
 ## Pending verification
 
