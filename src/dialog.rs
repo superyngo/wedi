@@ -3,7 +3,7 @@
 use anyhow::Result;
 use crossterm::{
     cursor,
-    event::{self, Event, KeyCode, KeyEvent, KeyEventKind},
+    event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     execute, queue,
     style::{self, Color},
     terminal::{self, ClearType},
@@ -46,6 +46,22 @@ fn next_event(size: &mut (u16, u16)) -> Result<DialogEvent> {
     }
 }
 
+/// 按鍵是否輸入文字：Ctrl / Alt 組合不算，但 AltGr（Windows 回報為 Ctrl+Alt + 非字母）算
+fn is_text_input(c: char, modifiers: KeyModifiers) -> bool {
+    let ctrl_alt = modifiers & (KeyModifiers::CONTROL | KeyModifiers::ALT);
+    ctrl_alt.is_empty()
+        || (ctrl_alt == KeyModifiers::CONTROL | KeyModifiers::ALT && !c.is_ascii_alphabetic())
+}
+
+/// 部分終端把 Backspace 送成 ^H、Enter 送成 ^J / ^M：與編輯區一致，還原為原本的按鍵
+fn normalize_key(key: KeyEvent) -> KeyCode {
+    match (key.code, key.modifiers) {
+        (KeyCode::Char('h'), KeyModifiers::CONTROL) => KeyCode::Backspace,
+        (KeyCode::Char('j' | 'm'), KeyModifiers::CONTROL) => KeyCode::Enter,
+        (code, _) => code,
+    }
+}
+
 /// 單行輸入框按鍵的結果
 #[derive(Debug, PartialEq)]
 enum PromptAction {
@@ -76,10 +92,10 @@ impl LineInput {
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> PromptAction {
-        match key.code {
+        match normalize_key(key) {
             KeyCode::Enter => return PromptAction::Submit(self.text.clone()),
             KeyCode::Esc => return PromptAction::Cancel,
-            KeyCode::Char(c) => {
+            KeyCode::Char(c) if is_text_input(c, key.modifiers) => {
                 let b = self.byte_at(self.cursor);
                 self.text.insert(b, c);
                 self.cursor += 1;
@@ -118,7 +134,9 @@ impl LineInput {
 
 /// 確認框按鍵：Y/Enter = 是（預設，以大寫 Y 標示），N/ESC = 否，其他忽略
 fn confirm_answer(key: KeyEvent) -> Option<bool> {
-    match key.code {
+    match normalize_key(key) {
+        // Ctrl+Y 等快捷鍵不可當成回答
+        KeyCode::Char(c) if !is_text_input(c, key.modifiers) => None,
         KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => Some(true),
         KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => Some(false),
         _ => None,
@@ -506,7 +524,6 @@ pub fn confirm(message: &str, terminal_size: (u16, u16)) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::KeyModifiers;
 
     #[test]
     fn test_dialog_text_has_no_control_chars() {
@@ -566,6 +583,37 @@ mod tests {
     }
 
     #[test]
+    fn test_line_input_ignores_shortcuts() {
+        // 稽核 B44：Ctrl / Alt 快捷鍵曾在輸入框打出字母
+        const CTRL: KeyModifiers = KeyModifiers::CONTROL;
+        const ALT: KeyModifiers = KeyModifiers::ALT;
+        const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
+        let mut input = LineInput::new("ab");
+        for (c, m) in [
+            ('v', CTRL),
+            ('a', CTRL),
+            ('c', ALT),
+            ('V', CTRL | SHIFT),
+            ('q', CTRL | ALT),
+        ] {
+            input.handle_key(KeyEvent::new(KeyCode::Char(c), m));
+            assert_eq!(input.text, "ab", "{c:?} {m:?}");
+        }
+        input.handle_key(KeyEvent::new(KeyCode::Char('C'), SHIFT));
+        // AltGr
+        input.handle_key(KeyEvent::new(KeyCode::Char('@'), CTRL | ALT));
+        assert_eq!(input.text, "abC@");
+        input.handle_key(KeyEvent::new(KeyCode::Char('h'), CTRL));
+        assert_eq!(input.text, "abC");
+        for c in ['j', 'm'] {
+            assert_eq!(
+                input.handle_key(KeyEvent::new(KeyCode::Char(c), CTRL)),
+                PromptAction::Submit("abC".to_string())
+            );
+        }
+    }
+
+    #[test]
     fn test_line_input_delete_and_bounds() {
         let mut input = LineInput::new("ab");
         // 游標在結尾：Delete 與 Right 不動
@@ -615,6 +663,14 @@ mod tests {
             (KeyCode::Char('x'), None),
         ] {
             assert_eq!(confirm_answer(k(code)), want, "{code:?}");
+        }
+        // 稽核 B44：Ctrl+Y 曾被當成「是」而丟棄未存的修改
+        for (c, m) in [
+            ('y', KeyModifiers::CONTROL),
+            ('n', KeyModifiers::CONTROL),
+            ('y', KeyModifiers::ALT),
+        ] {
+            assert_eq!(confirm_answer(KeyEvent::new(KeyCode::Char(c), m)), None);
         }
     }
 

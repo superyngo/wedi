@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repo, `cross` and the release action are fixed to a commit, and official actions run on Node 24 (B48)
   - a manual run of the release workflow builds every target and publishes nothing
   - CI also runs the tests without default features, and `cargo audit`
+- fix: ignore Ctrl and Alt shortcuts in prompts. They typed their letter, and Ctrl+Y answered yes when
+  asked whether to discard unsaved changes. Ctrl+H now deletes and Ctrl+J / Ctrl+M confirm, for terminals
+  that send those for Backspace and Enter (B44)
 
 ## [v0.10.2] - 2026-12-23
 

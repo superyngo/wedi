@@ -54,6 +54,12 @@ table. Terms are defined in [glossary.md](glossary.md). CLI flags are in [CLI.md
 | Ctrl+N / F3 / PageDown | Next match in Search mode, else page down |
 | Ctrl+P / Shift+F3 / PageUp | Previous match in Search mode, else page up |
 
+## Prompts
+
+Handled in `src/dialog.rs`, not by the bindings above. Enter (or Ctrl+J, Ctrl+M) confirms and ESC cancels;
+yes/no questions also take Y / N. Arrows, Home, End, Backspace (or Ctrl+H) and Delete edit the text. Other
+Ctrl and Alt letters do nothing. Paste with the terminal's own paste key; only the first line is used.
+
 ## View and code
 
 | Key | Command |
