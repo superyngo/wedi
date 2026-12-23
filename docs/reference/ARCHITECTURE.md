@@ -78,7 +78,9 @@ are cached as ANSI strings near the viewport. Every `RopeBuffer` edit (including
 reload) records the first changed row; `Editor::get_highlighted_lines` takes it
 (`take_changed_from`) before each render and calls `invalidate_from`, the only invalidation path.
 
-**Save.** `RopeBuffer` encodes the rope with the save encoding (`encoding_rs`) and writes the file.
+**Save.** `RopeBuffer` encodes the rope with the save encoding (`encoding_rs`). `write_atomic`
+writes a new temp file beside the target, copies the target's permissions, and renames it over the
+target. The temp file is created exclusively, so an existing path or symlink is never opened.
 
 ## Adding a feature
 

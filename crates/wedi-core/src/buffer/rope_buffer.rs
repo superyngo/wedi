@@ -754,28 +754,63 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         anyhow::bail!("File is read-only: {}", target.display());
     }
 
-    let name = target
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let temp = target.with_file_name(format!(".{}.wedi-{}.tmp", name, std::process::id()));
-
+    let (mut file, temp) = create_temp(temp_names(&target), existing.is_some())?;
     let result = (|| -> Result<()> {
-        let mut file = fs::File::create(&temp)
-            .with_context(|| format!("Failed to create temp file: {}", temp.display()))?;
         file.write_all(bytes)?;
         if let Some(meta) = &existing {
-            fs::set_permissions(&temp, meta.permissions())?;
+            file.set_permissions(meta.permissions())?;
         }
         file.sync_all()?;
         fs::rename(&temp, &target)?;
         Ok(())
     })();
     if result.is_err() {
-        // 失敗時移除暫存檔，原檔不受影響
+        // 失敗時移除自己建立的暫存檔，原檔不受影響
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// Temp file names beside `target`, each with a random part.
+fn temp_names(target: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    use std::hash::{BuildHasher, Hasher, RandomState};
+
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    std::iter::repeat_with(move || {
+        let random = RandomState::new().build_hasher().finish() as u32;
+        target.with_file_name(format!(".{name}.wedi-{random:08x}.tmp"))
+    })
+    .take(16)
+}
+
+/// Create the first name that does not exist yet.
+///
+/// Never opens an existing path: one planted as a symlink would redirect the save.
+/// `private`: owner-only until the caller copies the permissions of the file being replaced.
+fn create_temp(names: impl Iterator<Item = PathBuf>, private: bool) -> Result<(fs::File, PathBuf)> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+
+    for temp in names {
+        match options.open(&temp) {
+            Ok(file) => return Ok((file, temp)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| format!("Failed to create temp file: {}", temp.display()))
+            }
+        }
+    }
+    anyhow::bail!("Failed to create temp file: every name tried already exists")
 }
 
 /// 顯示用路徑：優先 canonicalize 取得標準絕對路徑，失敗（檔案尚不存在）則用原路徑
@@ -1037,6 +1072,57 @@ mod tests {
         buffer.insert(0, "c");
         assert!(buffer.save().is_err());
         assert_eq!(fs::read_to_string(&real).unwrap(), "ba\n");
+    }
+
+    #[test]
+    fn test_create_temp_never_opens_an_existing_path() {
+        // B26：暫存檔名若已存在（可能是他人放的連結）必須跳過，不可寫入
+        let dir = TempDir::new().unwrap();
+        let taken = dir.path().join("taken");
+        let free = dir.path().join("free");
+        fs::write(&taken, "theirs").unwrap();
+        let (_, temp) = create_temp([taken.clone(), free.clone()].into_iter(), true).unwrap();
+        assert_eq!(temp, free);
+        assert!(create_temp([taken.clone()].into_iter(), true).is_err());
+        assert_eq!(fs::read_to_string(&taken).unwrap(), "theirs");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_create_temp_skips_symlinks_and_is_private() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = TempDir::new().unwrap();
+        let victim = dir.path().join("victim");
+        let link = dir.path().join("link");
+        let dangling = dir.path().join("dangling");
+        let free = dir.path().join("free");
+        fs::write(&victim, "theirs").unwrap();
+        symlink(&victim, &link).unwrap();
+        symlink(dir.path().join("nowhere"), &dangling).unwrap();
+        let names = [link, dangling, free.clone()].into_iter();
+        let (file, temp) = create_temp(names, true).unwrap();
+        assert_eq!(temp, free);
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "theirs");
+        assert!(!dir.path().join("nowhere").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_save_keeps_private_mode_and_new_files_get_the_default_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let secret = dir.path().join("secret");
+        fs::write(&secret, "a").unwrap();
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
+        write_atomic(&secret, b"b").unwrap();
+        assert_eq!(mode(&secret), 0o600);
+        // 新檔沿用 umask 預設權限，與一般建立的檔案相同
+        let (plain, new) = (dir.path().join("plain"), dir.path().join("new"));
+        fs::write(&plain, "a").unwrap();
+        write_atomic(&new, b"a").unwrap();
+        assert_eq!(mode(&new), mode(&plain));
     }
 
     #[test]
