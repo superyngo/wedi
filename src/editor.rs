@@ -2087,4 +2087,95 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn test_go_to_line() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", b"a\nb\nc");
+        for (input, row, message) in [
+            (" 3 ", 2, "Jumped to line 3"),
+            ("0", 2, "Invalid line number: 0"),
+            ("4", 2, "Invalid line number: 4"),
+            ("x", 2, "Please enter a valid number"),
+            ("1", 0, "Jumped to line 1"),
+        ] {
+            editor.go_to_line(input);
+            assert_eq!(pos(&editor), (row, 0), "{input}");
+            assert_eq!(editor.message.as_deref(), Some(message));
+        }
+    }
+
+    #[test]
+    fn test_find_starts_at_the_cursor() {
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", "中x\nx 中x\n".as_bytes());
+        run(&mut editor, vec![Command::MoveDown, Command::MoveRight]);
+        editor.find("x");
+        assert_eq!(pos(&editor), (1, 3));
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("Found 3 matches, at 3 (ESC to exit search mode)")
+        );
+        // 游標之後沒有匹配：回到檔首
+        run(&mut editor, vec![Command::MoveEnd]);
+        editor.find("x");
+        assert_eq!(pos(&editor), (0, 1));
+        assert!(editor.search_mode);
+
+        // 空查詢不改變任何狀態；找不到則離開搜尋模式且不移動
+        editor.find("");
+        assert!(editor.search_mode);
+        editor.find("nope");
+        assert!(!editor.search_mode);
+        assert_eq!(pos(&editor), (0, 1));
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("No matches found for 'nope'")
+        );
+    }
+
+    #[test]
+    fn test_apply_encoding() {
+        let dir = TempDir::new().unwrap();
+        // Big5 的「中文」以 UTF-8 開啟；改編碼後重新載入，未保存的修改被丟棄
+        let config = EncodingConfig {
+            read_encoding: Some(encoding_rs::UTF_8),
+            save_encoding: None,
+        };
+        let mut editor = editor_with(&dir, "a.txt", b"");
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, b"\xa4\xa4\xa4\xe5\n").unwrap();
+        editor.buffer = RopeBuffer::from_file_with_encoding(&path, &config).unwrap();
+        run(&mut editor, vec![Command::Insert('z')]);
+        editor.apply_encoding(encoding_rs::BIG5);
+        assert_eq!(text(&editor), "中文\n");
+        assert_eq!(pos(&editor), (0, 0));
+        assert!(!editor.buffer.is_modified());
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("Encoding changed to Big5 (file reloaded)")
+        );
+        // 新編碼解不開：警告
+        editor.apply_encoding(encoding_rs::UTF_8);
+        assert!(editor.message.as_deref().unwrap().contains('\u{FFFD}'));
+        // 讀不到檔案（路徑變成目錄）：回報錯誤並保留內容
+        let before = text(&editor);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        editor.apply_encoding(encoding_rs::BIG5);
+        assert!(editor
+            .message
+            .as_deref()
+            .unwrap()
+            .starts_with("Failed to reload file"));
+        assert_eq!(text(&editor), before);
+
+        // 沒有檔案路徑：只設定編碼
+        editor.buffer = RopeBuffer::new();
+        editor.apply_encoding(encoding_rs::BIG5);
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("Encoding set to Big5 (will be used on save)")
+        );
+    }
 }

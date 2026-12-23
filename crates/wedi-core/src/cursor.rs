@@ -63,14 +63,14 @@ impl Cursor {
         } else if self.row > 0 {
             // 移動到上一行末尾
             self.row -= 1;
-            self.col = self.line_len(buffer, self.row);
+            self.col = Self::line_len(buffer, self.row);
             self.update_visual_from_logical(buffer, view);
         }
         self.sync_desired_visual_col(buffer, view);
     }
 
     pub fn move_right(&mut self, buffer: &RopeBuffer, view: &View) {
-        let line_len = self.line_len(buffer, self.row);
+        let line_len = Self::line_len(buffer, self.row);
         if self.col < line_len {
             self.col += 1;
             self.update_visual_from_logical(buffer, view);
@@ -91,7 +91,7 @@ impl Cursor {
     }
 
     pub fn move_to_line_end(&mut self, buffer: &RopeBuffer, view: &View) {
-        self.col = self.line_len(buffer, self.row);
+        self.col = Self::line_len(buffer, self.row);
         self.update_visual_from_logical(buffer, view);
         self.sync_desired_visual_col(buffer, view);
     }
@@ -180,7 +180,7 @@ impl Cursor {
         self.col = view.visual_to_logical_col(buffer, self.row, self.visual_line_index, visual_col);
 
         // 確保不超出行長度
-        let line_len = self.line_len(buffer, self.row);
+        let line_len = Self::line_len(buffer, self.row);
         self.col = self.col.min(line_len);
     }
 
@@ -227,7 +227,7 @@ impl Cursor {
     }
 
     /// 獲取指定行的長度（不包含換行符）
-    fn line_len(&self, buffer: &RopeBuffer, row: usize) -> usize {
+    fn line_len(buffer: &RopeBuffer, row: usize) -> usize {
         // 直接在 RopeSlice 上計數，不轉成 String
         let Some(line) = buffer.line(row) else {
             return 0;
@@ -274,10 +274,9 @@ mod tests {
     fn test_line_len_excludes_crlf() {
         let mut buffer = RopeBuffer::new();
         buffer.insert(0, "ab\r\ncd\nxyz");
-        let cursor = Cursor::new();
-        assert_eq!(cursor.line_len(&buffer, 0), 2);
-        assert_eq!(cursor.line_len(&buffer, 1), 2);
-        assert_eq!(cursor.line_len(&buffer, 2), 3);
-        assert_eq!(cursor.line_len(&buffer, 9), 0);
+        assert_eq!(Cursor::line_len(&buffer, 0), 2);
+        assert_eq!(Cursor::line_len(&buffer, 1), 2);
+        assert_eq!(Cursor::line_len(&buffer, 2), 3);
+        assert_eq!(Cursor::line_len(&buffer, 9), 0);
     }
 }

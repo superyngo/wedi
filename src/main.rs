@@ -146,8 +146,7 @@ impl Args {
 
         println!("Available syntax highlighting themes:\n");
 
-        let themes = HighlightEngine::available_themes();
-        let mut sorted_themes = themes.clone();
+        let mut sorted_themes = HighlightEngine::available_themes();
         sorted_themes.sort();
 
         for (i, theme) in sorted_themes.iter().enumerate() {

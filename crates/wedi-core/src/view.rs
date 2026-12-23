@@ -101,6 +101,56 @@ fn byte_col_to_visual_col(line: &str, byte_col: usize) -> usize {
     visual_col
 }
 
+/// 該邏輯行上的搜尋匹配：(視覺列起點, 終點, 是否為當前匹配)
+fn row_matches(
+    buffer: &RopeBuffer,
+    row: usize,
+    search: &SearchHighlight,
+) -> Vec<(usize, usize, bool)> {
+    // matches 依行排序：二分搜尋該行的區間，不必每行掃描全部匹配
+    let first = search.matches.partition_point(|&(r, _)| r < row);
+    let count = search.matches[first..].partition_point(|&(r, _)| r == row);
+    if count == 0 {
+        return Vec::new();
+    }
+    let line = buffer.line(row).map(|l| l.to_string()).unwrap_or_default();
+    let line = line.trim_end_matches(['\n', '\r']);
+    (first..first + count)
+        .map(|i| {
+            let byte_col = search.matches[i].1;
+            let start = byte_col_to_visual_col(line, byte_col);
+            let end = byte_col_to_visual_col(line, byte_col + search.query_len);
+            (start, end, i == search.current)
+        })
+        .collect()
+}
+
+/// 截取可見文字（處理中文寬度，用於單行模式）
+fn slice_visible_text(text: &str, start_col: usize, width: usize) -> String {
+    let mut result = String::new();
+    let mut current_col = 0;
+
+    for ch in text.chars() {
+        let ch_width = display_width(ch);
+
+        // 跳過 offset 之前的字符
+        if current_col + ch_width <= start_col {
+            current_col += ch_width;
+            continue;
+        }
+
+        // 超出可見範圍則停止
+        if current_col >= start_col + width {
+            break;
+        }
+
+        result.push(ch);
+        current_col += ch_width;
+    }
+
+    result
+}
+
 pub struct View {
     pub offset_row: usize, // 視窗頂部顯示的行號（邏輯行）
     pub offset_col: usize, // 水平偏移（單行模式用）
@@ -238,36 +288,7 @@ impl View {
         let available_width = self.get_available_width(buffer);
 
         // 計算選擇範圍（轉換為視覺列）
-        let sel_visual_range = selection.map(|sel| {
-            let (start_row, start_col) = sel.start.min(sel.end);
-            let (end_row, end_col) = sel.start.max(sel.end);
-
-            // 將start_col轉換為視覺列
-            let start_visual_col = if start_row < buffer.line_count() {
-                let line = buffer
-                    .line(start_row)
-                    .map(|s| s.to_string())
-                    .unwrap_or_default();
-                let line = line.trim_end_matches(['\n', '\r']);
-                self.logical_col_to_visual_col(line, start_col)
-            } else {
-                start_col
-            };
-
-            // 將end_col轉換為視覺列
-            let end_visual_col = if end_row < buffer.line_count() {
-                let line = buffer
-                    .line(end_row)
-                    .map(|s| s.to_string())
-                    .unwrap_or_default();
-                let line = line.trim_end_matches(['\n', '\r']);
-                self.logical_col_to_visual_col(line, end_col)
-            } else {
-                end_col
-            };
-
-            ((start_row, start_visual_col), (end_row, end_visual_col))
-        });
+        let sel_visual_range = selection.map(|sel| self.selection_visual_range(buffer, sel));
 
         let mut screen_row = ruler_offset;
         let mut file_row = self.offset_row;
@@ -309,32 +330,20 @@ impl View {
                 }
             };
 
-            // 該邏輯行上的搜尋匹配（轉為視覺列區間，is_current 標記當前匹配）
-            let row_matches: Vec<(usize, usize, bool)> = search
-                .map(|s| {
-                    // matches 依行排序：二分搜尋該行的區間，不必每行掃描全部匹配
-                    let first = s.matches.partition_point(|&(row, _)| row < file_row);
-                    let count = s.matches[first..].partition_point(|&(row, _)| row == file_row);
-                    if count == 0 {
-                        return Vec::new();
-                    }
-                    let line = buffer
-                        .line(file_row)
-                        .map(|l| l.to_string())
-                        .unwrap_or_default();
-                    let line = line.trim_end_matches(['\n', '\r']);
-                    s.matches[first..first + count]
-                        .iter()
-                        .enumerate()
-                        .map(|(k, &(_, byte_col))| {
-                            let i = first + k;
-                            let start = byte_col_to_visual_col(line, byte_col);
-                            let end = byte_col_to_visual_col(line, byte_col + s.query_len);
-                            (start, end, i == s.current)
-                        })
-                        .collect()
-                })
+            let row_matches = search
+                .map(|s| row_matches(buffer, file_row, s))
                 .unwrap_or_default();
+            #[cfg(feature = "syntax-highlighting")]
+            let highlighted = highlighted_lines.and_then(|h| h.get(&file_row));
+
+            // 僅包含選取的行退化為逐字符反白渲染；其餘行維持語法高亮
+            let row_selection = sel_visual_range
+                .filter(|&((start_row, _), (end_row, _))| (start_row..=end_row).contains(&file_row))
+                .map(|(start, end)| {
+                    let from = if file_row == start.0 { start.1 } else { 0 };
+                    let to = if file_row == end.0 { end.1 } else { usize::MAX };
+                    from..to
+                });
 
             for (visual_idx, visual_line) in layout.visual_lines.iter().enumerate() {
                 if screen_row >= self.screen_rows {
@@ -355,164 +364,42 @@ impl View {
                     }
                 }
 
-                // 渲染視覺行，支持 selection 高亮和語法高亮
-
-                // 檢查是否有語法高亮（無選擇時）
-                // 計算這個 visual_line 在邏輯行中的視覺起始位置
-                let visual_line_start_col: usize = layout
+                // 這個 visual_line 在邏輯行中的視覺起始位置
+                let start_col: usize = layout
                     .visual_lines
                     .iter()
                     .take(visual_idx)
                     .map(|line| visual_width(line))
                     .sum();
-                #[cfg(feature = "syntax-highlighting")]
-                let visual_line_width = visual_width(visual_line);
-
-                #[cfg(feature = "syntax-highlighting")]
-                let use_syntax_highlight =
-                    highlighted_lines.and_then(|h| h.get(&file_row)).is_some();
-
-                #[cfg(not(feature = "syntax-highlighting"))]
-                let use_syntax_highlight = false;
-
-                // 僅包含選取的行退化為逐字符反白渲染；其餘行維持語法高亮
-                let row_selection = sel_visual_range.filter(|&((start_row, _), (end_row, _))| {
-                    file_row >= start_row && file_row <= end_row
-                });
 
                 if row_selection.is_some() || !row_matches.is_empty() {
-                    // 這一行有選擇或搜尋匹配，需要逐字符渲染
-                    let chars: Vec<char> = visual_line.chars().collect();
-                    let mut current_visual_pos = visual_line_start_col;
-
-                    for &ch in chars.iter() {
-                        let ch_width = display_width(ch);
-
-                        // 單行模式：跳過 offset_col 之前的字符
-                        if !self.wrap_mode && current_visual_pos + ch_width <= self.offset_col {
-                            current_visual_pos += ch_width;
-                            continue;
-                        }
-
-                        // 單行模式：超出可見範圍則停止
-                        if !self.wrap_mode
-                            && current_visual_pos >= self.offset_col + available_width
-                        {
-                            break;
-                        }
-
-                        // 判斷這個字符是否在選擇範圍內
-                        let is_selected = match row_selection {
-                            Some(((start_row, start_col), (end_row, end_col))) => {
-                                if file_row == start_row && file_row == end_row {
-                                    // 選擇在同一行
-                                    current_visual_pos >= start_col && current_visual_pos < end_col
-                                } else if file_row == start_row {
-                                    // 選擇起始行
-                                    current_visual_pos >= start_col
-                                } else if file_row == end_row {
-                                    // 選擇結束行
-                                    current_visual_pos < end_col
-                                } else {
-                                    // 選擇中間的行，全選
-                                    true
-                                }
-                            }
-                            None => false,
-                        };
-
-                        // 搜尋匹配高亮（選取樣式優先）：Some(true) 為當前匹配
-                        let match_current = if is_selected {
-                            None
-                        } else {
-                            row_matches
-                                .iter()
-                                .find(|&&(start, end, _)| {
-                                    current_visual_pos >= start && current_visual_pos < end
-                                })
-                                .map(|&(_, _, current)| current)
-                        };
-
-                        if is_selected {
-                            queue!(stdout, style::SetAttribute(Attribute::Reverse))?;
-                        } else if let Some(current) = match_current {
-                            let bg = if current {
-                                Color::Yellow
-                            } else {
-                                Color::DarkYellow
-                            };
-                            queue!(
-                                stdout,
-                                style::SetBackgroundColor(bg),
-                                style::SetForegroundColor(Color::Black)
-                            )?;
-                        }
-                        queue!(stdout, style::Print(ch))?;
-                        if is_selected {
-                            queue!(stdout, style::SetAttribute(Attribute::NoReverse))?;
-                        } else if match_current.is_some() {
-                            queue!(stdout, style::ResetColor)?;
-                        }
-
-                        current_visual_pos += ch_width;
-                    }
+                    self.draw_marked_line(
+                        &mut stdout,
+                        visual_line,
+                        start_col,
+                        available_width,
+                        row_selection.clone().unwrap_or(0..0),
+                        &row_matches,
+                    )?;
                 } else {
-                    // 這一行沒有被選取（可能其他行有）
-                    if use_syntax_highlight {
-                        // 使用語法高亮
-                        #[cfg(feature = "syntax-highlighting")]
-                        if let Some(highlighted) = highlighted_lines.and_then(|h| h.get(&file_row))
-                        {
-                            if self.wrap_mode {
-                                // 多行模式：截取當前視覺行對應的部分
-                                let sliced = slice_ansi_text(
-                                    highlighted,
-                                    visual_line_start_col,
-                                    visual_line_width,
-                                );
-                                queue!(stdout, style::Print(sliced))?;
-                            } else {
-                                // 單行模式：使用 ANSI 切割函數截取可見部分
-                                let sliced =
-                                    slice_ansi_text(highlighted, self.offset_col, available_width);
-                                queue!(stdout, style::Print(sliced))?;
-                            }
-                        } else {
-                            // 降級為純文字
-                            let display_text = if self.wrap_mode {
-                                visual_line.to_string()
-                            } else {
-                                self.slice_visible_text(
-                                    visual_line,
-                                    self.offset_col,
-                                    available_width,
-                                )
-                            };
-                            queue!(stdout, style::Print(display_text))?;
-                        }
-
-                        #[cfg(not(feature = "syntax-highlighting"))]
-                        {
-                            let display_text = if self.wrap_mode {
-                                visual_line.to_string()
-                            } else {
-                                self.slice_visible_text(
-                                    visual_line,
-                                    self.offset_col,
-                                    available_width,
-                                )
-                            };
-                            queue!(stdout, style::Print(display_text))?;
-                        }
-                    } else {
-                        // 純文字渲染
-                        let display_text = if self.wrap_mode {
+                    let plain = || {
+                        if self.wrap_mode {
                             visual_line.to_string()
                         } else {
-                            self.slice_visible_text(visual_line, self.offset_col, available_width)
-                        };
-                        queue!(stdout, style::Print(display_text))?;
-                    }
+                            slice_visible_text(visual_line, self.offset_col, available_width)
+                        }
+                    };
+                    #[cfg(feature = "syntax-highlighting")]
+                    let text = highlighted.map_or_else(plain, |line| {
+                        if self.wrap_mode {
+                            slice_ansi_text(line, start_col, visual_width(visual_line))
+                        } else {
+                            slice_ansi_text(line, self.offset_col, available_width)
+                        }
+                    });
+                    #[cfg(not(feature = "syntax-highlighting"))]
+                    let text = plain();
+                    queue!(stdout, style::Print(text))?;
                 }
 
                 queue!(
@@ -548,6 +435,81 @@ impl View {
 
         queue!(stdout, cursor::Show)?;
         stdout.flush()?;
+        Ok(())
+    }
+
+    /// 選取的起訖點，欄位轉換為視覺列
+    fn selection_visual_range(
+        &self,
+        buffer: &RopeBuffer,
+        sel: &Selection,
+    ) -> ((usize, usize), (usize, usize)) {
+        let to_visual = |(row, col): (usize, usize)| match buffer.line(row) {
+            Some(line) => {
+                let line = line.to_string();
+                let line = line.trim_end_matches(['\n', '\r']);
+                (row, self.logical_col_to_visual_col(line, col))
+            }
+            None => (row, col),
+        };
+        (
+            to_visual(sel.start.min(sel.end)),
+            to_visual(sel.start.max(sel.end)),
+        )
+    }
+
+    /// 逐字符繪製含選取或搜尋匹配的視覺行；選取樣式優先。欄位皆為邏輯行內的視覺列
+    fn draw_marked_line(
+        &self,
+        out: &mut impl Write,
+        visual_line: &str,
+        start_col: usize,
+        available_width: usize,
+        selected: std::ops::Range<usize>,
+        matches: &[(usize, usize, bool)],
+    ) -> Result<()> {
+        let mut col = start_col;
+        for ch in visual_line.chars() {
+            let ch_width = display_width(ch);
+
+            // 單行模式：跳過 offset_col 之前的字符，超出可見範圍則停止
+            if !self.wrap_mode && col + ch_width <= self.offset_col {
+                col += ch_width;
+                continue;
+            }
+            if !self.wrap_mode && col >= self.offset_col + available_width {
+                break;
+            }
+
+            if selected.contains(&col) {
+                queue!(
+                    out,
+                    style::SetAttribute(Attribute::Reverse),
+                    style::Print(ch),
+                    style::SetAttribute(Attribute::NoReverse)
+                )?;
+            } else if let Some(&(_, _, is_current)) = matches
+                .iter()
+                .find(|&&(start, end, _)| (start..end).contains(&col))
+            {
+                let bg = if is_current {
+                    Color::Yellow
+                } else {
+                    Color::DarkYellow
+                };
+                queue!(
+                    out,
+                    style::SetBackgroundColor(bg),
+                    style::SetForegroundColor(Color::Black),
+                    style::Print(ch),
+                    style::ResetColor
+                )?;
+            } else {
+                queue!(out, style::Print(ch))?;
+            }
+
+            col += ch_width;
+        }
         Ok(())
     }
 
@@ -795,32 +757,6 @@ impl View {
         } else {
             "Single-line (Scroll)"
         }
-    }
-
-    /// 截取可見文字（處理中文寬度，用於單行模式）
-    fn slice_visible_text(&self, text: &str, start_col: usize, width: usize) -> String {
-        let mut result = String::new();
-        let mut current_col = 0;
-
-        for ch in text.chars() {
-            let ch_width = display_width(ch);
-
-            // 跳過 offset 之前的字符
-            if current_col + ch_width <= start_col {
-                current_col += ch_width;
-                continue;
-            }
-
-            // 超出可見範圍則停止
-            if current_col >= start_col + width {
-                break;
-            }
-
-            result.push(ch);
-            current_col += ch_width;
-        }
-
-        result
     }
 
     /// 計算行號寬度（包含右側空格）

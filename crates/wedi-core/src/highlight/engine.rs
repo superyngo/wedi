@@ -65,7 +65,7 @@ impl HighlightEngine {
 
     /// 設定當前檔案類型（從路徑檢測）
     pub fn set_file(&mut self, file_path: Option<&Path>) {
-        self.current_syntax = self.detect_syntax_from_path(file_path);
+        self.current_syntax = Self::detect_syntax_from_path(file_path);
     }
 
     /// 手動設定語法（透過語法名稱或副檔名）
@@ -103,10 +103,7 @@ impl HighlightEngine {
     }
 
     /// 從檔案路徑檢測語法
-    fn detect_syntax_from_path(
-        &self,
-        file_path: Option<&Path>,
-    ) -> Option<&'static SyntaxReference> {
+    fn detect_syntax_from_path(file_path: Option<&Path>) -> Option<&'static SyntaxReference> {
         let path = file_path?;
 
         // 1. 從副檔名檢測
