@@ -1939,6 +1939,148 @@ mod tests {
     }
 
     #[test]
+    fn test_line_taller_than_screen_scrolls_with_cursor() {
+        // B38：長過一個畫面的行，後半段看不到也無法確認輸入
+        let dir = TempDir::new().unwrap();
+        let tall = "0123 ".repeat(800); // 80 欄下約 53 個視覺行
+        let content = format!("a\n{tall}\nnext\n");
+        let mut editor = editor_with(&dir, "a.txt", content.as_bytes());
+        let page = editor.view.screen_rows;
+
+        run(&mut editor, vec![Command::MoveDown, Command::MoveEnd]);
+        assert_cursor_on_screen(&mut editor, "End");
+        run(&mut editor, vec![Command::Insert('X')]);
+        assert_cursor_on_screen(&mut editor, "輸入");
+        run(&mut editor, vec![Command::MoveHome]);
+        assert_cursor_on_screen(&mut editor, "Home");
+        assert_eq!((editor.view.offset_row, editor.view.offset_visual), (1, 0));
+
+        // 一次一列往下走到下一行：頂端每次最多移動一個視覺行，不會跳過整段
+        let mut steps = 0;
+        while editor.cursor.row == 1 {
+            let before = (editor.view.offset_row, editor.view.offset_visual);
+            run(&mut editor, vec![Command::MoveDown]);
+            assert_cursor_on_screen(&mut editor, "Down");
+            let after = (editor.view.offset_row, editor.view.offset_visual);
+            assert!(after == before || after == (before.0, before.1 + 1));
+            steps += 1;
+        }
+        assert!(steps > page);
+        assert_eq!(editor.view.offset_row, 1, "下一行出現時仍看得到長行結尾");
+        while editor.cursor.row > 0 {
+            run(&mut editor, vec![Command::MoveUp]);
+            assert_cursor_on_screen(&mut editor, "Up");
+        }
+
+        // 行變短、視窗變矮、切換單行模式後，頂端位置仍有效
+        run(&mut editor, vec![Command::MoveDown, Command::MoveEnd]);
+        assert_cursor_on_screen(&mut editor, "End");
+        editor.view.resize(5, 40);
+        editor.resync_cursor();
+        assert_cursor_on_screen(&mut editor, "縮小");
+        run(&mut editor, vec![Command::ToggleDisplayMode]);
+        assert_cursor_on_screen(&mut editor, "單行模式");
+        assert_eq!(editor.view.offset_visual, 0);
+        run(&mut editor, vec![Command::ToggleDisplayMode]);
+        assert_cursor_on_screen(&mut editor, "多行模式");
+        editor.selection = Some(Selection {
+            start: (1, 3),
+            end: (1, 4000),
+        });
+        run(&mut editor, vec![Command::Delete]);
+        assert_cursor_on_screen(&mut editor, "刪短");
+    }
+
+    #[test]
+    fn test_page_keys_move_by_screen_rows() {
+        // B38：翻頁以視覺行計，不會一次跳過長過畫面的行
+        let dir = TempDir::new().unwrap();
+        let content = format!("{}\nnext\n", "0123 ".repeat(800));
+        let mut editor = editor_with(&dir, "a.txt", content.as_bytes());
+        let page = editor.view.screen_rows;
+        run(&mut editor, vec![Command::PageDown]);
+        let at = |e: &Editor| (e.cursor.row, e.cursor.visual_line_index);
+        assert_eq!(at(&editor), (0, page));
+        run(&mut editor, vec![Command::PageDown]);
+        assert_eq!(at(&editor), (0, 2 * page));
+        run(&mut editor, vec![Command::PageUp]);
+        assert_eq!(at(&editor), (0, page));
+        run(&mut editor, vec![Command::PageUp, Command::PageUp]);
+        assert_eq!(at(&editor), (0, 0));
+
+        // 最後一行也長過畫面時，停在它的最後一個視覺行
+        let mut editor = editor_with(&dir, "b.txt", "0123 ".repeat(800).as_bytes());
+        run(&mut editor, vec![Command::MoveToFileEnd]);
+        let end = at(&editor);
+        run(&mut editor, vec![Command::MoveToFileStart]);
+        run(&mut editor, (0..9).map(|_| Command::PageDown).collect());
+        assert_eq!(at(&editor), end);
+    }
+
+    #[test]
+    fn test_far_jump_into_wrapped_lines_shows_target() {
+        // B38：跳過 3 個畫面以上時，目標上方的折行曾把它擠出畫面一幀
+        let dir = TempDir::new().unwrap();
+        let content = format!("{}\n", "x".repeat(395)).repeat(200);
+        let mut editor = editor_with(&dir, "a.txt", content.as_bytes());
+        for row in [100, 199, 10, 90, 0] {
+            let (buffer, view) = (&editor.buffer, &editor.view);
+            editor.cursor.move_to_line(buffer, view, row);
+            assert_cursor_on_screen(&mut editor, &format!("第 {row} 行"));
+        }
+    }
+
+    #[test]
+    fn test_cursor_stays_on_screen_in_random_session() {
+        let dir = TempDir::new().unwrap();
+        for seed in 1..=4u64 {
+            let mut state = seed;
+            let mut next = |n: usize| {
+                // LCG：可重現，不需要額外的套件
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695);
+                (state >> 33) as usize % n
+            };
+            let mut content = String::new();
+            for _ in 0..30 {
+                let unit = ["ab ", "中文字", "\tx", "é😀"][next(4)];
+                content.push_str(&unit.repeat([0, 3, 60, 400][next(4)]));
+                content.push('\n');
+            }
+            let mut editor = editor_with(&dir, "r.txt", content.as_bytes());
+            for step in 0..200 {
+                let command = match next(24) {
+                    0..=2 => Command::MoveUp,
+                    3..=5 => Command::MoveDown,
+                    6 => Command::MoveLeft,
+                    7 => Command::MoveRight,
+                    8 => Command::MoveHome,
+                    9 | 10 => Command::MoveEnd,
+                    11 | 12 => Command::PageUp,
+                    13 | 14 => Command::PageDown,
+                    15 => Command::JumpTenthUp,
+                    16 => Command::JumpTenthDown,
+                    17 => Command::MoveToFileEnd,
+                    18 => Command::Insert('中'),
+                    19 => Command::Insert('\n'),
+                    20 => Command::Backspace,
+                    21 => Command::Undo,
+                    22 => Command::ToggleDisplayMode,
+                    _ => {
+                        editor.view.resize(1 + next(30), 12 + next(90));
+                        editor.resync_cursor();
+                        Command::MoveDown
+                    }
+                };
+                let context = format!("seed {seed} step {step} {command:?}");
+                run(&mut editor, vec![command]);
+                assert_cursor_on_screen(&mut editor, &context);
+            }
+        }
+    }
+
+    #[test]
     fn test_extend_selection_in_every_direction() {
         let dir = TempDir::new().unwrap();
         let mut editor = editor_with(&dir, "a.txt", numbered_lines(100).as_bytes());

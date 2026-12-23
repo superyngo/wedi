@@ -152,9 +152,9 @@ fn slice_visible_text(text: &str, start_col: usize, width: usize) -> String {
 }
 
 pub struct View {
-    pub offset_row: usize, // 視窗頂部顯示的行號（邏輯行）
+    pub offset_row: usize,    // 視窗頂部顯示的行號（邏輯行）
     pub offset_visual: usize, // 頂部邏輯行捲出畫面上方的視覺行數（單行模式為 0）
-    pub offset_col: usize, // 水平偏移（單行模式用）
+    pub offset_col: usize,    // 水平偏移（單行模式用）
     pub show_line_numbers: bool,
     pub wrap_mode: bool, // 換行模式（true=多行換行, false=單行水平滾動）
     pub screen_rows: usize,
