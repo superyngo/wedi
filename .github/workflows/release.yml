@@ -259,6 +259,9 @@ jobs:
           TAG_NAME=${GITHUB_REF#refs/tags/}
           echo "Tag name: $TAG_NAME"
 
+          # actions/checkout 會把 annotated tag 換成 commit，重新抓取才讀得到註解
+          git fetch --force origin "refs/tags/$TAG_NAME:refs/tags/$TAG_NAME"
+
           # 獲取 tag 的註解消息（如果是 annotated tag）
           TAG_MESSAGE=$(git tag -l --format='%(contents)' "$TAG_NAME")
 

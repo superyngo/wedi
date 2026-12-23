@@ -9,7 +9,6 @@ last checked against the tree — not when it was opened.
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
-| B36 | 2026-12-23 | 2026-12-23 | P3 | The GitHub Release page shows the release commit's subject instead of the tag's notes. Cause: `actions/checkout@v4` fetches the annotated tag, then overwrites it with `+<commit sha>:refs/tags/<tag>`, so `git tag -l --format='%(contents)'` prints the commit message. Fetching the tag again with `--force` before reading it restores the notes | v0.10.2's page said `chore: release v0.10.2` although the tag is annotated; its notes were added by hand. Both fetches are in the log of run 51223206846, and running them in a fresh clone gives the same result. `Get tag message` step in `.github/workflows/release.yml` | S | The next release's page shows the tag's notes without a manual edit |
 
 ## Pending verification
 
@@ -18,6 +17,7 @@ Landed, but the check needs a platform or pipeline not available locally.
 | Item | Closed by | Verifies when | Fallback |
 |---|---|---|---|
 | B18 clipboard fallback and AltGr (audit F19, F20). `pipe_to`/`read_from` treat a non-zero exit as failure; Windows checks `OpenClipboard`/`SetClipboardData`; Editor falls back to the internal clipboard with a message; `CONTROL\|ALT` + non-letter char inserts. Verified on macOS (normal and with no clipboard tools on `PATH`) | `c6493cc` `fix: fall back to the internal clipboard when the system one fails` (2026-09-24) | Copy/paste over SSH on Linux falls back internally; AltGr+Q types `@` on a German Windows layout | Unit tests in `clipboard.rs` and `bindings.rs` (Linux runs them in CI) |
+| B36 GitHub Release page showed the release commit's subject instead of the tag's notes. `actions/checkout@v4` fetches the annotated tag, then overwrites it with `+<commit sha>:refs/tags/<tag>` (log of run 51223206846), so `Get tag message` in `.github/workflows/release.yml` read the commit message. The step now fetches the tag again first. Its script, run in a clone in the state checkout leaves, outputs v0.10.2's full notes | `fix: show the tag's notes on the GitHub Release page` (2026-12-23) | The next release's page shows the tag's notes without a manual edit | `gh release edit <tag> --notes-file <file>`, as done for v0.10.2 |
 
 ## Awaiting external
 
