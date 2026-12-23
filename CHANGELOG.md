@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-23
 
+- refactor: split dispatch_command into one method per command. No behavior change (B23)
 - test: cover the editor commands and command-line paths that had no tests (B28, first half).
   Editor tests use an in-memory clipboard and never touch the real one
 - chore: update anyhow, tempfile and rustix for security advisories (B30). `cargo audit` still lists

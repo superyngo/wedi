@@ -68,6 +68,27 @@ fn save_warning(buffer: &RopeBuffer) -> Option<String> {
     }
 }
 
+/// 會修改緩衝區內容的命令
+fn edits_buffer(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Insert(_)
+            | Command::PasteText(_)
+            | Command::Backspace
+            | Command::Delete
+            | Command::DeleteLine
+            | Command::Indent
+            | Command::Unindent
+            | Command::Cut
+            | Command::CutInternal
+            | Command::Paste
+            | Command::PasteInternal
+            | Command::Undo
+            | Command::Redo
+            | Command::ToggleComment
+    )
+}
+
 impl Editor {
     pub fn new(
         file_path: Option<&Path>,
@@ -314,842 +335,655 @@ impl Editor {
         }
 
         // 修改緩衝區的命令會使搜尋匹配位置失效：先退出搜尋模式（保留查詢字串）
-        if self.search_mode
-            && matches!(
-                command,
-                Command::Insert(_)
-                    | Command::PasteText(_)
-                    | Command::Backspace
-                    | Command::Delete
-                    | Command::DeleteLine
-                    | Command::Indent
-                    | Command::Unindent
-                    | Command::Cut
-                    | Command::CutInternal
-                    | Command::Paste
-                    | Command::PasteInternal
-                    | Command::Undo
-                    | Command::Redo
-                    | Command::ToggleComment
-            )
-        {
+        if self.search_mode && edits_buffer(&command) {
             self.search_mode = false;
         }
 
         match command {
-            // 字符輸入
-            Command::Insert(ch) => {
-                if self.has_selection() {
-                    self.delete_selection();
-                }
-
-                let pos = self.cursor.char_position(&self.buffer);
-                if ch == '\n' {
-                    // 沿用檔案的行尾符號（CRLF 檔案插入 \r\n）
-                    let eol = self.buffer.line_ending();
-                    self.buffer.insert(pos, eol);
-                } else {
-                    self.buffer.insert_char(pos, ch);
-                }
-
-                // 優化：僅失效當前行（除非是換行符，需要重建整個緩存）
-                if ch == '\n' {
-                    self.view.invalidate_cache(); // 換行影響多行佈局
-                    self.cursor.row += 1;
-                    self.cursor.reset_to_line_start();
-                } else {
-                    self.view.invalidate_line(self.cursor.row); // 僅失效當前行
-                    self.cursor.set_position(
-                        &self.buffer,
-                        &self.view,
-                        self.cursor.row,
-                        self.cursor.col + 1,
-                    );
-                }
-
-                self.selection = None;
-                self.selection_mode = false; // 輸入後關閉選擇模式
-            }
-
-            // 刪除操作
-            Command::Backspace => {
-                if self.has_selection() {
-                    self.delete_selection();
-                } else if self.cursor.col > 0 {
-                    // 行內刪除
-                    let new_col = self.cursor.col - 1;
-                    let pos = self.buffer.line_to_char(self.cursor.row) + new_col;
-                    self.buffer.delete_char(pos);
-                    self.view.invalidate_line(self.cursor.row); // 僅失效當前行
-                    self.cursor
-                        .set_position(&self.buffer, &self.view, self.cursor.row, new_col);
-                } else if self.cursor.row > 0 {
-                    // 刪除換行符，合併到上一行
-                    let new_row = self.cursor.row - 1;
-                    let prev_line_len = self
-                        .buffer
-                        .get_line_content(new_row)
-                        .trim_end_matches(['\n', '\r'])
-                        .chars()
-                        .count();
-
-                    // 一次刪除整個換行符（\n 或 \r\n）
-                    let pos = self.buffer.line_to_char(new_row) + prev_line_len;
-                    let end = self.buffer.line_to_char(self.cursor.row);
-                    self.buffer.delete_range(pos, end);
-                    self.view.invalidate_cache(); // 行合併影響多行
-
-                    self.cursor
-                        .set_position(&self.buffer, &self.view, new_row, prev_line_len);
-                }
-                self.selection_mode = false; // 刪除後關閉選擇模式
-            }
-
-            Command::Delete => {
-                if self.has_selection() {
-                    self.delete_selection();
-                } else {
-                    let pos = self.cursor.char_position(&self.buffer);
-                    let line_content = self.buffer.get_line_content(self.cursor.row);
-                    let at_line_end = self.cursor.col
-                        >= line_content.trim_end_matches(['\n', '\r']).chars().count();
-
-                    if at_line_end {
-                        // 一次刪除整個換行符（\n 或 \r\n）
-                        let end = if self.cursor.row + 1 < self.buffer.line_count() {
-                            self.buffer.line_to_char(self.cursor.row + 1)
-                        } else {
-                            self.buffer.len_chars()
-                        };
-                        self.buffer.delete_range(pos, end);
-                    } else {
-                        self.buffer.delete_char(pos);
-                    }
-
-                    // 優化：如果在行尾刪除（會合併下一行），需要完全失效；否則僅失效當前行
-                    if at_line_end {
-                        self.view.invalidate_cache(); // 行合併影響多行
-                    } else {
-                        self.view.invalidate_line(self.cursor.row); // 僅失效當前行
-                    }
-                }
-                self.selection_mode = false; // 刪除後關閉選擇模式
-            }
-
-            Command::DeleteLine => {
-                if self.has_selection() {
-                    // 選取模式下刪除所有包含選取的整行
-                    if let Some(sel) = self.selection {
-                        let (start_row, _) = sel.start.min(sel.end);
-                        let (end_row, _) = sel.start.max(sel.end);
-
-                        // 從後往前刪除，避免行號變化影響
-                        for row in (start_row..=end_row).rev() {
-                            if row < self.buffer.line_count() {
-                                self.buffer.delete_line(row);
-                            }
-                        }
-
-                        self.view.invalidate_cache();
-
-                        // 確保光標在有效範圍內
-                        self.cursor.row = start_row.min(self.buffer.line_count().saturating_sub(1));
-                        self.cursor.reset_to_line_start();
-                        self.selection = None;
-                    }
-                } else {
-                    // 記錄是否在最後一行
-                    let was_last_line = self.cursor.row == self.buffer.line_count() - 1;
-
-                    self.buffer.delete_line(self.cursor.row);
-                    self.view.invalidate_cache();
-
-                    // 如果刪除的是最後一行且不是唯一一行，光標上移
-                    if was_last_line && self.cursor.row > 0 {
-                        self.cursor.row -= 1;
-                    }
-
-                    // 確保光標在有效範圍內
-                    if self.cursor.row >= self.buffer.line_count() && self.buffer.line_count() > 0 {
-                        self.cursor.row = self.buffer.line_count() - 1;
-                    }
-
-                    self.cursor.reset_to_line_start();
-                }
-                self.selection_mode = false; // 刪除後關閉選擇模式
-            }
+            // 編輯
+            Command::Insert(ch) => self.insert_char(ch),
+            Command::Backspace => self.backspace(),
+            Command::Delete => self.delete_forward(),
+            Command::DeleteLine => self.delete_lines(),
+            Command::Undo => self.undo(),
+            Command::Redo => self.redo(),
+            Command::ToggleComment => self.toggle_comment(),
+            Command::Indent => self.indent(),
+            Command::Unindent => self.unindent(),
 
             // 光標移動
-            Command::MoveUp => {
-                self.cursor.move_up(&self.buffer, &self.view);
-                self.selection = None;
-            }
-            Command::MoveDown => {
-                self.cursor.move_down(&self.buffer, &self.view);
-                self.selection = None;
-            }
-            Command::MoveLeft => {
-                self.cursor.move_left(&self.buffer, &self.view);
-                self.selection = None;
-            }
-            Command::MoveRight => {
-                self.cursor.move_right(&self.buffer, &self.view);
-                self.selection = None;
-            }
-            Command::MoveHome => {
-                self.cursor.move_to_line_start();
-                self.selection = None;
-            }
-            Command::MoveEnd => {
-                self.cursor.move_to_line_end(&self.buffer, &self.view);
-                self.selection = None;
-            }
-            Command::PageUp => {
-                let effective_rows = self.view.get_effective_screen_rows(self.debug_mode);
-                self.cursor
-                    .move_page_up(&self.buffer, &self.view, effective_rows);
-                self.selection = None;
-            }
-            Command::PageDown => {
-                let effective_rows = self.view.get_effective_screen_rows(self.debug_mode);
-                self.cursor
-                    .move_page_down(&self.buffer, &self.view, effective_rows);
-                self.selection = None;
-            }
-
-            Command::MoveToFileStart => {
-                self.cursor.move_to_file_start(&self.view);
-                self.selection = None;
-            }
-            Command::MoveToFileEnd => {
-                self.cursor.move_to_file_end(&self.buffer, &self.view);
-                self.selection = None;
-            }
-
-            Command::JumpTenthUp => {
-                self.jump_tenth(true);
-                self.selection = None;
-            }
-
-            Command::JumpTenthDown => {
-                self.jump_tenth(false);
-                self.selection = None;
-            }
+            Command::MoveUp => self.move_cursor(Direction::Up),
+            Command::MoveDown => self.move_cursor(Direction::Down),
+            Command::MoveLeft => self.move_cursor(Direction::Left),
+            Command::MoveRight => self.move_cursor(Direction::Right),
+            Command::MoveHome => self.move_cursor(Direction::Home),
+            Command::MoveEnd => self.move_cursor(Direction::End),
+            Command::PageUp => self.move_cursor(Direction::PageUp),
+            Command::PageDown => self.move_cursor(Direction::PageDown),
+            Command::MoveToFileStart => self.move_cursor(Direction::FileStart),
+            Command::MoveToFileEnd => self.move_cursor(Direction::FileEnd),
+            Command::JumpTenthUp => self.move_cursor(Direction::TenthUp),
+            Command::JumpTenthDown => self.move_cursor(Direction::TenthDown),
+            Command::GoToLine => self.prompt_go_to_line(),
 
             // 選擇操作
-            Command::ExtendSelection(direction) => {
-                if self.selection.is_none() {
-                    self.selection = Some(Selection {
-                        start: (self.cursor.row, self.cursor.col),
-                        end: (self.cursor.row, self.cursor.col),
-                    });
-                }
+            Command::ExtendSelection(direction) => self.extend_selection(direction),
+            Command::SelectAll => self.select_all(),
+            Command::ToggleSelectionMode => self.toggle_selection_mode(),
+            Command::ClearMessage => self.dismiss(),
 
-                match direction {
-                    Direction::Up => self.cursor.move_up(&self.buffer, &self.view),
-                    Direction::Down => self.cursor.move_down(&self.buffer, &self.view),
-                    Direction::Left => self.cursor.move_left(&self.buffer, &self.view),
-                    Direction::Right => self.cursor.move_right(&self.buffer, &self.view),
-                    Direction::Home => self.cursor.move_to_line_start(),
-                    Direction::End => self.cursor.move_to_line_end(&self.buffer, &self.view),
-                    Direction::FileStart => {
-                        self.cursor.move_to_file_start(&self.view);
-                    }
-                    Direction::FileEnd => {
-                        self.cursor.move_to_file_end(&self.buffer, &self.view);
-                    }
-                    Direction::PageUp => {
-                        let effective_rows = self.view.get_effective_screen_rows(self.debug_mode);
-                        self.cursor
-                            .move_page_up(&self.buffer, &self.view, effective_rows)
-                    }
-                    Direction::PageDown => {
-                        let effective_rows = self.view.get_effective_screen_rows(self.debug_mode);
-                        self.cursor
-                            .move_page_down(&self.buffer, &self.view, effective_rows)
-                    }
-                    Direction::TenthUp => self.jump_tenth(true),
-                    Direction::TenthDown => self.jump_tenth(false),
-                }
-
-                if let Some(sel) = &mut self.selection {
-                    sel.end = (self.cursor.row, self.cursor.col);
-                }
-            }
-
-            Command::SelectAll => {
-                let last_line = self.buffer.line_count().saturating_sub(1);
-                let last_col = self
-                    .buffer
-                    .get_line_content(last_line)
-                    .trim_end_matches(['\n', '\r'])
-                    .chars()
-                    .count();
-
-                self.selection = Some(Selection {
-                    start: (0, 0),
-                    end: (last_line, last_col),
-                });
-                self.cursor.row = last_line;
-                self.cursor.col = last_col;
-            }
-
-            Command::ClearMessage => {
-                // ESC 一次只剝一層：訊息 → 選取/選擇模式 → 搜尋模式
-                if self.message.is_some() {
-                    self.message = None;
-                } else if self.selection.is_some() || self.selection_mode {
-                    self.selection = None;
-                    self.selection_mode = false;
-                } else {
-                    self.search_mode = false; // 關閉搜尋模式（保留搜尋結果）
-                }
-            }
-
-            // 選擇模式切換
-            Command::ToggleSelectionMode => {
-                self.selection_mode = !self.selection_mode;
-
-                // 開啟選擇模式時，如果沒有選擇範圍，初始化選擇
-                if self.selection_mode && self.selection.is_none() {
-                    self.selection = Some(Selection {
-                        start: (self.cursor.row, self.cursor.col),
-                        end: (self.cursor.row, self.cursor.col),
-                    });
-                }
-
-                self.message = Some(format!(
-                    "Selection Mode: {}",
-                    if self.selection_mode { "ON" } else { "OFF" }
-                ));
-            }
-
-            // 剪貼板操作
-            Command::Copy => {
-                let text = self.get_copy_text();
-                self.set_clipboard_text(text, true);
-                // 複製後關閉選擇模式並清除選擇範圍
-                self.selection_mode = false;
-                self.selection = None;
-            }
-
-            Command::Cut => {
-                self.do_cut(true);
-            }
-
-            Command::Paste => {
-                let text = self.get_clipboard_text(true);
-                self.paste_text(text);
-                self.selection_mode = false; // 貼上後關閉選擇模式
-            }
-
-            // 內部剪貼板操作（僅使用內部剪貼簿）
-            Command::CopyInternal => {
-                let text = self.get_copy_text();
-                self.set_clipboard_text(text, false);
-                self.selection_mode = false; // 複製後關閉選擇模式
-                self.selection = None; // 複製後清除選擇範圍
-            }
-
-            Command::CutInternal => {
-                self.do_cut(false);
-            }
-
-            Command::PasteInternal => {
-                let text = self.get_clipboard_text(false);
-                self.paste_text(text);
-                self.selection_mode = false; // 貼上後關閉選擇模式
-            }
-
-            // Bracketed Paste 直接貼上文字
-            Command::PasteText(text) => {
-                if self.has_selection() {
-                    self.delete_selection();
-                }
-                self.paste_text(text);
-                self.selection_mode = false; // 貼上後關閉選擇模式
-            }
+            // 剪貼板操作（Internal 版本僅使用內部剪貼簿）
+            Command::Copy => self.do_copy(true),
+            Command::Cut => self.do_cut(true),
+            Command::Paste => self.do_paste(true),
+            Command::CopyInternal => self.do_copy(false),
+            Command::CutInternal => self.do_cut(false),
+            Command::PasteInternal => self.do_paste(false),
+            Command::PasteText(text) => self.paste_bracketed(text),
 
             // 文件操作
-            Command::Save => {
-                let warning = save_warning(&self.buffer);
-                if warning.is_some() && self.save_armed != warning {
-                    self.message = warning
-                        .as_ref()
-                        .map(|w| format!("{w} Ctrl+S again: save anyway"));
-                    self.save_armed = warning;
-                } else if let Err(e) = self.buffer.save() {
-                    self.message = Some(format!("Save failed: {}", e));
-                } else {
-                    self.save_armed = None;
-                    self.message = Some("File saved".to_string());
-                }
-            }
+            Command::Save => self.save(),
+            Command::Quit => self.quit(),
+            Command::ChangeEncoding => self.prompt_change_encoding(),
 
-            Command::Quit => {
-                if self.buffer.is_modified() {
-                    if self.quit_pending {
-                        // 第二次按 Ctrl+Q，強制退出
-                        self.should_quit = true;
-                    } else {
-                        // 第一次按 Ctrl+Q，顯示警告
-                        self.quit_pending = true;
-                        self.message = Some(
-                            "Unsaved changes! Press Ctrl+Q again to force quit, or Ctrl+S to save"
-                                .to_string(),
-                        );
-                    }
-                } else {
-                    self.should_quit = true;
-                }
-            }
-
-            // 視窗調整
-            Command::Resize => {
-                self.terminal.update_size()?; // 對話框依賴 terminal.size()，必須同步更新
-                self.view.update_size();
-                self.resync_cursor();
-            }
-
-            // 撤銷/重做
-            Command::Undo => {
-                if let Some(pos) = self.buffer.undo() {
-                    self.view.invalidate_cache();
-                    // 將光標移動到撤銷操作的位置
-                    let row = self.buffer.char_to_line(pos);
-                    let line_start = self.buffer.line_to_char(row);
-                    let col = pos - line_start;
-
-                    self.cursor.set_position(&self.buffer, &self.view, row, col);
-                    self.selection = None;
-                    self.message = Some("Undo".to_string());
-                } else {
-                    self.message = Some("Nothing to undo".to_string());
-                }
-            }
-
-            Command::Redo => {
-                if let Some(pos) = self.buffer.redo() {
-                    self.view.invalidate_cache();
-                    // 將光標移動到重做操作的位置
-                    let row = self.buffer.char_to_line(pos);
-                    let line_start = self.buffer.line_to_char(row);
-                    let col = pos - line_start;
-
-                    self.cursor.set_position(&self.buffer, &self.view, row, col);
-                    self.selection = None;
-                    self.message = Some("Redo".to_string());
-                } else {
-                    self.message = Some("Nothing to redo".to_string());
-                }
-            }
-
-            // 搜索
-            Command::Find => {
-                // 獲取搜索查詢，使用上次的搜索詞作為預設值
-                let default_query = self.search.get_query();
-                if let Ok(Some(query)) = crate::dialog::prompt_with_default(
-                    "Search:",
-                    default_query,
-                    self.terminal.size(),
-                ) {
-                    if !query.is_empty() {
-                        self.search.set_query(query.clone());
-                        self.search.find_matches(&self.buffer);
-                        self.search_mode = true; // 開啟搜尋模式
-
-                        if self.search.match_count() > 0 {
-                            // 從游標處開始：跳到游標之後（含）的第一個匹配，沒有則回到檔首
-                            let cursor_byte: usize = self
-                                .buffer
-                                .get_line_content(self.cursor.row)
-                                .chars()
-                                .take(self.cursor.col)
-                                .map(char::len_utf8)
-                                .sum();
-                            if let Some((row, byte_col)) =
-                                self.search.select_from(self.cursor.row, cursor_byte)
-                            {
-                                self.jump_to_match(row, byte_col);
-                                self.message = Some(format!(
-                                    "Found {} matches, at {} (ESC to exit search mode)",
-                                    self.search.match_count(),
-                                    self.search.current_index() + 1
-                                ));
-                            }
-                        } else {
-                            self.message = Some(format!("No matches found for '{}'", query));
-                            self.search_mode = false; // 沒有結果就關閉搜尋模式
-                        }
-                    }
-                }
-            }
-
-            Command::FindNext => {
-                if self.search_mode && self.search.match_count() > 0 {
-                    if let Some((row, byte_col)) = self.search.next_match() {
-                        self.jump_to_match(row, byte_col);
-                        self.message = Some(format!(
-                            "Match {}/{} (ESC to exit search mode)",
-                            self.search.current_index() + 1,
-                            self.search.match_count()
-                        ));
-                    }
-                } else {
-                    // 沒有搜尋模式時，執行 PageDown
-                    return self.handle_command(Command::PageDown);
-                }
-            }
-
-            Command::FindPrev => {
-                if self.search_mode && self.search.match_count() > 0 {
-                    if let Some((row, byte_col)) = self.search.prev_match() {
-                        self.jump_to_match(row, byte_col);
-                        self.message = Some(format!(
-                            "Match {}/{} (ESC to exit search mode)",
-                            self.search.current_index() + 1,
-                            self.search.match_count()
-                        ));
-                    }
-                } else {
-                    // 沒有搜尋模式時，執行 PageUp
-                    return self.handle_command(Command::PageUp);
-                }
-            }
+            // 搜索；沒有搜尋模式時等同翻頁
+            Command::Find => self.prompt_find(),
+            Command::FindNext if self.has_matches() => self.find_next(),
+            Command::FindNext => self.move_cursor(Direction::PageDown),
+            Command::FindPrev if self.has_matches() => self.find_prev(),
+            Command::FindPrev => self.move_cursor(Direction::PageUp),
 
             // 視圖控制
+            Command::Resize => self.resize()?,
             Command::ToggleLineNumbers => {
                 self.view.toggle_line_numbers();
                 self.resync_cursor();
             }
-
-            // 切換顯示模式（單行/多行）
-            Command::ToggleDisplayMode => {
-                self.view.toggle_display_mode();
-                self.resync_cursor();
-                self.message = Some(format!(
-                    "Display Mode: {}",
-                    self.view.get_display_mode_name()
-                ));
-            }
-
-            // 註解切換
-            Command::ToggleComment => {
-                if !self.comment_handler.has_comment_style() {
-                    self.message = Some("No comment style for this file type".to_string());
-                } else if self.has_selection() {
-                    // 多行選擇：智能切換註解
-                    if let Some(sel) = self.selection {
-                        let (start_row, _) = sel.start.min(sel.end);
-                        let (end_row, _) = sel.start.max(sel.end);
-
-                        // 檢查是否有任何一行沒有註解
-                        let mut has_uncommented = false;
-                        for row in start_row..=end_row {
-                            let line_content = self.buffer.get_line_content(row);
-                            if !self.comment_handler.is_commented(&line_content) {
-                                has_uncommented = true;
-                                break;
-                            }
-                        }
-
-                        // 如果有任何一行沒註解，全部加註解；否則全部取消註解
-                        let should_add_comment = has_uncommented;
-
-                        // 從後往前處理，避免行號變化
-                        for row in (start_row..=end_row).rev() {
-                            let line_content = self.buffer.get_line_content(row);
-
-                            let new_line = if should_add_comment {
-                                // 全部加註解（即使已經有註解的也保持不變）
-                                if self.comment_handler.is_commented(&line_content) {
-                                    Some(line_content.clone())
-                                } else {
-                                    self.comment_handler.add_comment(&line_content)
-                                }
-                            } else {
-                                // 全部取消註解
-                                self.comment_handler.remove_comment(&line_content)
-                            };
-
-                            if let Some(new_line) = new_line {
-                                // 計算行的起始和結束位置
-                                let line_start = self.buffer.line_to_char(row);
-                                let line_end = if row + 1 < self.buffer.line_count() {
-                                    self.buffer.line_to_char(row + 1)
-                                } else {
-                                    self.buffer.len_chars()
-                                };
-
-                                // 刪除舊行（包括換行符）
-                                self.buffer.delete_range(line_start, line_end);
-
-                                // 插入新行（保留原行尾符號）
-                                let body = line_content.trim_end_matches(['\n', '\r']);
-                                let eol = &line_content[body.len()..];
-                                let new_line_with_newline =
-                                    format!("{}{}", new_line.trim_end_matches(['\n', '\r']), eol);
-                                self.buffer.insert(line_start, &new_line_with_newline);
-                            }
-                        }
-
-                        self.view.invalidate_cache();
-
-                        // 保留選擇狀態，但改為整行範圍（舊欄位在改寫後已失效）
-                        self.select_whole_lines(start_row, end_row);
-                        self.cursor.row = start_row;
-                        self.cursor.col = 0;
-                        self.cursor.desired_visual_col = 0;
-
-                        let action = if should_add_comment {
-                            "Added"
-                        } else {
-                            "Removed"
-                        };
-                        self.message = Some(format!("{} comments", action));
-                    }
-                } else {
-                    // 單行：直接切換註解
-                    let line_content = self.buffer.get_line_content(self.cursor.row);
-                    if let Some(new_line) = self.comment_handler.toggle_line_comment(&line_content)
-                    {
-                        // 計算行的起始和結束位置
-                        let line_start = self.buffer.line_to_char(self.cursor.row);
-                        let line_end = if self.cursor.row + 1 < self.buffer.line_count() {
-                            self.buffer.line_to_char(self.cursor.row + 1)
-                        } else {
-                            self.buffer.len_chars()
-                        };
-
-                        // 刪除舊行（包括換行符）
-                        self.buffer.delete_range(line_start, line_end);
-
-                        // 插入新行（保留原行尾符號）
-                        let body = line_content.trim_end_matches(['\n', '\r']);
-                        let eol = &line_content[body.len()..];
-                        let new_line_with_newline =
-                            format!("{}{}", new_line.trim_end_matches(['\n', '\r']), eol);
-                        self.buffer.insert(line_start, &new_line_with_newline);
-
-                        self.view.invalidate_cache();
-
-                        self.message = Some("Toggled comment".to_string());
-                    }
-                }
-            }
-
-            // 縮排（Tab 鍵）
-            Command::Indent => {
-                if self.has_selection() {
-                    // 多行選擇：對每行添加 4 個空格
-                    if let Some(sel) = self.selection {
-                        let (start_row, _) = sel.start.min(sel.end);
-                        let (end_row, _) = sel.start.max(sel.end);
-
-                        // 從後往前處理，避免行號變化
-                        for row in (start_row..=end_row).rev() {
-                            let line_start = self.buffer.line_to_char(row);
-                            self.buffer.insert(line_start, "    ");
-                        }
-
-                        self.view.invalidate_cache();
-
-                        // 保留選擇狀態，但改為整行範圍（舊欄位在改寫後已失效）
-                        self.select_whole_lines(start_row, end_row);
-                        self.cursor.row = start_row;
-                        self.cursor.col = 0;
-                        self.cursor.desired_visual_col = 0;
-                    }
-                } else {
-                    // 單行：在光標位置插入 4 個空格
-                    let pos = self.cursor.char_position(&self.buffer);
-                    self.buffer.insert(pos, "    ");
-                    self.view.invalidate_cache();
-                    self.cursor.col += 4;
-                    self.cursor.desired_visual_col = self.cursor.col;
-                }
-            }
-
-            // 退位（Shift+Tab 鍵）
-            Command::Unindent => {
-                if self.has_selection() {
-                    // 多行選擇：對每行刪除最多 4 個前導空格
-                    if let Some(sel) = self.selection {
-                        let (start_row, _) = sel.start.min(sel.end);
-                        let (end_row, _) = sel.start.max(sel.end);
-
-                        // 從後往前處理，避免行號變化
-                        for row in (start_row..=end_row).rev() {
-                            let line_content = self.buffer.get_line_content(row);
-                            let spaces_to_remove = line_content
-                                .chars()
-                                .take_while(|&c| c == ' ')
-                                .take(4)
-                                .count();
-
-                            if spaces_to_remove > 0 {
-                                let line_start = self.buffer.line_to_char(row);
-                                self.buffer
-                                    .delete_range(line_start, line_start + spaces_to_remove);
-                            }
-                        }
-
-                        self.view.invalidate_cache();
-
-                        // 保留選擇狀態，但改為整行範圍（舊欄位在改寫後已失效）
-                        self.select_whole_lines(start_row, end_row);
-                        self.cursor.row = start_row;
-                        self.cursor.col = 0;
-                        self.cursor.desired_visual_col = 0;
-                    }
-                } else {
-                    // 單行：刪除光標前最多 4 個空格
-                    let line_content = self.buffer.get_line_content(self.cursor.row);
-                    let before_cursor: String =
-                        line_content.chars().take(self.cursor.col).collect();
-                    let spaces_to_remove = before_cursor
-                        .chars()
-                        .rev()
-                        .take_while(|&c| c == ' ')
-                        .take(4)
-                        .count();
-
-                    if spaces_to_remove > 0 {
-                        let line_start = self.buffer.line_to_char(self.cursor.row);
-                        let delete_start = line_start + self.cursor.col - spaces_to_remove;
-                        self.buffer
-                            .delete_range(delete_start, delete_start + spaces_to_remove);
-                        self.view.invalidate_cache();
-                        self.cursor.col -= spaces_to_remove;
-                        self.cursor.desired_visual_col = self.cursor.col;
-                    }
-                }
-            }
-
-            // 跳轉到行
-            Command::GoToLine => {
-                if let Ok(Some(line_str)) =
-                    crate::dialog::prompt("Go to line:", self.terminal.size())
-                {
-                    if let Ok(line_num) = line_str.trim().parse::<usize>() {
-                        if line_num > 0 && line_num <= self.buffer.line_count() {
-                            self.cursor.row = line_num - 1;
-                            self.cursor.col = 0;
-                            self.cursor.desired_visual_col = 0;
-                            self.message = Some(format!("Jumped to line {}", line_num));
-                        } else {
-                            self.message = Some(format!("Invalid line number: {}", line_num));
-                        }
-                    } else {
-                        self.message = Some("Please enter a valid number".to_string());
-                    }
-                }
-            }
-
-            // 編碼切換
-            Command::ChangeEncoding => {
-                if let Ok(Some(encoding_str)) =
-                    crate::dialog::prompt("Change encoding to:", self.terminal.size())
-                {
-                    if let Some(encoding) = parse_encoding_label(&encoding_str) {
-                        // 檢查是否有檔案路徑（區分已存在檔案和新建檔案）
-                        if self.buffer.has_file_path() {
-                            // 已存在的檔案：需要重新載入
-                            if self.buffer.is_modified() {
-                                // 有未保存的修改，顯示確認對話框
-                                if let Ok(confirmed) = crate::dialog::confirm(
-                                    "Unsaved changes will be lost. Continue?",
-                                    self.terminal.size(),
-                                ) {
-                                    if confirmed {
-                                        match self.buffer.reload_with_encoding(encoding) {
-                                            Ok(_) => {
-                                                // 重新載入成功，重置游標
-                                                self.cursor.row = 0;
-                                                self.cursor.col = 0;
-                                                self.cursor.desired_visual_col = 0;
-                                                self.cursor.visual_line_index = 0;
-                                                self.view.invalidate_cache();
-                                                self.message = Some(if self.buffer.is_lossy() {
-                                                    lossy_warning(&self.buffer)
-                                                } else {
-                                                    format!(
-                                                        "Encoding changed to {} (file reloaded)",
-                                                        encoding.name()
-                                                    )
-                                                });
-                                            }
-                                            Err(e) => {
-                                                self.message =
-                                                    Some(format!("Failed to reload file: {}", e));
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                // 沒有未保存的修改，直接重新載入
-                                match self.buffer.reload_with_encoding(encoding) {
-                                    Ok(_) => {
-                                        self.cursor.row = 0;
-                                        self.cursor.col = 0;
-                                        self.cursor.desired_visual_col = 0;
-                                        self.cursor.visual_line_index = 0;
-                                        self.view.invalidate_cache();
-                                        self.message = Some(if self.buffer.is_lossy() {
-                                            lossy_warning(&self.buffer)
-                                        } else {
-                                            format!(
-                                                "Encoding changed to {} (file reloaded)",
-                                                encoding.name()
-                                            )
-                                        });
-                                    }
-                                    Err(e) => {
-                                        self.message =
-                                            Some(format!("Failed to reload file: {}", e));
-                                    }
-                                }
-                            }
-                        } else {
-                            // 新建檔案：只設定編碼，不重新載入
-                            self.buffer.change_encoding(encoding);
-                            self.message = Some(format!(
-                                "Encoding set to {} (will be used on save)",
-                                encoding.name()
-                            ));
-                        }
-                    } else {
-                        self.message = Some(format!("Unsupported encoding: {}", encoding_str));
-                    }
-                }
-            }
-
-            // 切換語法高亮
+            Command::ToggleDisplayMode => self.toggle_display_mode(),
             #[cfg(feature = "syntax-highlighting")]
-            Command::ToggleSyntaxHighlight => {
-                self.highlight_enabled = !self.highlight_enabled;
-                self.message = Some(format!(
-                    "Syntax Highlight: {}",
-                    if self.highlight_enabled {
-                        "Enabled"
-                    } else {
-                        "Disabled"
-                    }
-                ));
-            }
-
-            // 顯示幫助
-            Command::ShowHelp => {
-                // 保存當前終端狀態
-                if let Err(e) = crate::dialog::show_help(self.terminal.size()) {
-                    self.message = Some(format!("Failed to show help: {}", e));
-                }
-                // 重新繪製編輯器畫面
-                self.view.invalidate_cache();
-            }
+            Command::ToggleSyntaxHighlight => self.toggle_syntax_highlight(),
+            Command::ShowHelp => self.show_help(),
         }
 
         Ok(())
+    }
+
+    // ── 編輯 ──
+
+    fn insert_char(&mut self, ch: char) {
+        if self.has_selection() {
+            self.delete_selection();
+        }
+
+        let pos = self.cursor.char_position(&self.buffer);
+        if ch == '\n' {
+            // 沿用檔案的行尾符號（CRLF 檔案插入 \r\n）
+            let eol = self.buffer.line_ending();
+            self.buffer.insert(pos, eol);
+        } else {
+            self.buffer.insert_char(pos, ch);
+        }
+
+        // 優化：僅失效當前行（除非是換行符，需要重建整個緩存）
+        if ch == '\n' {
+            self.view.invalidate_cache(); // 換行影響多行佈局
+            self.cursor.row += 1;
+            self.cursor.reset_to_line_start();
+        } else {
+            self.view.invalidate_line(self.cursor.row); // 僅失效當前行
+            self.cursor.set_position(
+                &self.buffer,
+                &self.view,
+                self.cursor.row,
+                self.cursor.col + 1,
+            );
+        }
+
+        self.selection = None;
+        self.selection_mode = false; // 輸入後關閉選擇模式
+    }
+
+    fn backspace(&mut self) {
+        if self.has_selection() {
+            self.delete_selection();
+        } else if self.cursor.col > 0 {
+            // 行內刪除
+            let new_col = self.cursor.col - 1;
+            let pos = self.buffer.line_to_char(self.cursor.row) + new_col;
+            self.buffer.delete_char(pos);
+            self.view.invalidate_line(self.cursor.row); // 僅失效當前行
+            self.cursor
+                .set_position(&self.buffer, &self.view, self.cursor.row, new_col);
+        } else if self.cursor.row > 0 {
+            // 刪除換行符，合併到上一行
+            let new_row = self.cursor.row - 1;
+            let prev_line_len = self
+                .buffer
+                .get_line_content(new_row)
+                .trim_end_matches(['\n', '\r'])
+                .chars()
+                .count();
+
+            // 一次刪除整個換行符（\n 或 \r\n）
+            let pos = self.buffer.line_to_char(new_row) + prev_line_len;
+            let end = self.buffer.line_to_char(self.cursor.row);
+            self.buffer.delete_range(pos, end);
+            self.view.invalidate_cache(); // 行合併影響多行
+
+            self.cursor
+                .set_position(&self.buffer, &self.view, new_row, prev_line_len);
+        }
+        self.selection_mode = false; // 刪除後關閉選擇模式
+    }
+
+    fn delete_forward(&mut self) {
+        if self.has_selection() {
+            self.delete_selection();
+        } else {
+            let pos = self.cursor.char_position(&self.buffer);
+            let line_content = self.buffer.get_line_content(self.cursor.row);
+            let at_line_end =
+                self.cursor.col >= line_content.trim_end_matches(['\n', '\r']).chars().count();
+
+            if at_line_end {
+                // 一次刪除整個換行符（\n 或 \r\n）
+                let end = if self.cursor.row + 1 < self.buffer.line_count() {
+                    self.buffer.line_to_char(self.cursor.row + 1)
+                } else {
+                    self.buffer.len_chars()
+                };
+                self.buffer.delete_range(pos, end);
+            } else {
+                self.buffer.delete_char(pos);
+            }
+
+            // 優化：如果在行尾刪除（會合併下一行），需要完全失效；否則僅失效當前行
+            if at_line_end {
+                self.view.invalidate_cache(); // 行合併影響多行
+            } else {
+                self.view.invalidate_line(self.cursor.row); // 僅失效當前行
+            }
+        }
+        self.selection_mode = false; // 刪除後關閉選擇模式
+    }
+
+    fn delete_lines(&mut self) {
+        if self.has_selection() {
+            // 選取模式下刪除所有包含選取的整行
+            if let Some(sel) = self.selection {
+                let (start_row, _) = sel.start.min(sel.end);
+                let (end_row, _) = sel.start.max(sel.end);
+
+                // 從後往前刪除，避免行號變化影響
+                for row in (start_row..=end_row).rev() {
+                    if row < self.buffer.line_count() {
+                        self.buffer.delete_line(row);
+                    }
+                }
+
+                self.view.invalidate_cache();
+
+                // 確保光標在有效範圍內
+                self.cursor.row = start_row.min(self.buffer.line_count().saturating_sub(1));
+                self.cursor.reset_to_line_start();
+                self.selection = None;
+            }
+        } else {
+            // 記錄是否在最後一行
+            let was_last_line = self.cursor.row == self.buffer.line_count() - 1;
+
+            self.buffer.delete_line(self.cursor.row);
+            self.view.invalidate_cache();
+
+            // 如果刪除的是最後一行且不是唯一一行，光標上移
+            if was_last_line && self.cursor.row > 0 {
+                self.cursor.row -= 1;
+            }
+
+            // 確保光標在有效範圍內
+            if self.cursor.row >= self.buffer.line_count() && self.buffer.line_count() > 0 {
+                self.cursor.row = self.buffer.line_count() - 1;
+            }
+
+            self.cursor.reset_to_line_start();
+        }
+        self.selection_mode = false; // 刪除後關閉選擇模式
+    }
+
+    fn undo(&mut self) {
+        let pos = self.buffer.undo();
+        self.after_history_step(pos, "Undo", "Nothing to undo");
+    }
+
+    fn redo(&mut self) {
+        let pos = self.buffer.redo();
+        self.after_history_step(pos, "Redo", "Nothing to redo");
+    }
+
+    /// 撤銷/重做之後：將光標移動到操作的位置
+    fn after_history_step(&mut self, pos: Option<usize>, done: &str, nothing: &str) {
+        let Some(pos) = pos else {
+            self.message = Some(nothing.to_string());
+            return;
+        };
+        self.view.invalidate_cache();
+        let row = self.buffer.char_to_line(pos);
+        let col = pos - self.buffer.line_to_char(row);
+
+        self.cursor.set_position(&self.buffer, &self.view, row, col);
+        self.selection = None;
+        self.message = Some(done.to_string());
+    }
+
+    fn toggle_comment(&mut self) {
+        if !self.comment_handler.has_comment_style() {
+            self.message = Some("No comment style for this file type".to_string());
+        } else if let Some((start_row, end_row)) = self.selected_rows() {
+            self.toggle_comment_rows(start_row, end_row);
+        } else {
+            // 單行：直接切換註解
+            let line_content = self.buffer.get_line_content(self.cursor.row);
+            if let Some(new_line) = self.comment_handler.toggle_line_comment(&line_content) {
+                self.replace_line(self.cursor.row, &line_content, &new_line);
+                self.view.invalidate_cache();
+                self.message = Some("Toggled comment".to_string());
+            }
+        }
+    }
+
+    /// 多行選擇的智能切換：有任何一行沒註解就全部加註解，否則全部取消註解
+    fn toggle_comment_rows(&mut self, start_row: usize, end_row: usize) {
+        let should_add_comment = (start_row..=end_row).any(|row| {
+            !self
+                .comment_handler
+                .is_commented(&self.buffer.get_line_content(row))
+        });
+
+        // 從後往前處理，避免行號變化
+        for row in (start_row..=end_row).rev() {
+            let line_content = self.buffer.get_line_content(row);
+
+            let new_line = if !should_add_comment {
+                self.comment_handler.remove_comment(&line_content)
+            } else if self.comment_handler.is_commented(&line_content) {
+                // 已經有註解的保持不變
+                Some(line_content.clone())
+            } else {
+                self.comment_handler.add_comment(&line_content)
+            };
+
+            if let Some(new_line) = new_line {
+                self.replace_line(row, &line_content, &new_line);
+            }
+        }
+
+        self.finish_block_edit(start_row, end_row);
+
+        let action = if should_add_comment {
+            "Added"
+        } else {
+            "Removed"
+        };
+        self.message = Some(format!("{} comments", action));
+    }
+
+    /// 以 new_line 取代整行，保留原行尾符號
+    fn replace_line(&mut self, row: usize, old_line: &str, new_line: &str) {
+        let line_start = self.buffer.line_to_char(row);
+        let line_end = if row + 1 < self.buffer.line_count() {
+            self.buffer.line_to_char(row + 1)
+        } else {
+            self.buffer.len_chars()
+        };
+        self.buffer.delete_range(line_start, line_end);
+
+        let eol = &old_line[old_line.trim_end_matches(['\n', '\r']).len()..];
+        let new_line = format!("{}{}", new_line.trim_end_matches(['\n', '\r']), eol);
+        self.buffer.insert(line_start, &new_line);
+    }
+
+    /// 縮排（Tab 鍵）
+    fn indent(&mut self) {
+        if let Some((start_row, end_row)) = self.selected_rows() {
+            // 多行選擇：對每行添加 4 個空格；從後往前處理，避免行號變化
+            for row in (start_row..=end_row).rev() {
+                let line_start = self.buffer.line_to_char(row);
+                self.buffer.insert(line_start, "    ");
+            }
+            self.finish_block_edit(start_row, end_row);
+        } else {
+            // 單行：在光標位置插入 4 個空格
+            let pos = self.cursor.char_position(&self.buffer);
+            self.buffer.insert(pos, "    ");
+            self.view.invalidate_cache();
+            self.cursor.col += 4;
+            self.cursor.desired_visual_col = self.cursor.col;
+        }
+    }
+
+    /// 退位（Shift+Tab 鍵）
+    fn unindent(&mut self) {
+        let leading_spaces =
+            |chars: &mut dyn Iterator<Item = char>| chars.take_while(|&c| c == ' ').take(4).count();
+
+        if let Some((start_row, end_row)) = self.selected_rows() {
+            // 多行選擇：對每行刪除最多 4 個前導空格；從後往前處理，避免行號變化
+            for row in (start_row..=end_row).rev() {
+                let line_content = self.buffer.get_line_content(row);
+                let spaces_to_remove = leading_spaces(&mut line_content.chars());
+
+                if spaces_to_remove > 0 {
+                    let line_start = self.buffer.line_to_char(row);
+                    self.buffer
+                        .delete_range(line_start, line_start + spaces_to_remove);
+                }
+            }
+            self.finish_block_edit(start_row, end_row);
+        } else {
+            // 單行：刪除光標前最多 4 個空格
+            let line_content = self.buffer.get_line_content(self.cursor.row);
+            let before_cursor: String = line_content.chars().take(self.cursor.col).collect();
+            let spaces_to_remove = leading_spaces(&mut before_cursor.chars().rev());
+
+            if spaces_to_remove > 0 {
+                let pos = self.cursor.char_position(&self.buffer);
+                self.buffer.delete_range(pos - spaces_to_remove, pos);
+                self.view.invalidate_cache();
+                self.cursor.col -= spaces_to_remove;
+                self.cursor.desired_visual_col = self.cursor.col;
+            }
+        }
+    }
+
+    /// 多行改寫後：保留選擇狀態，但改為整行範圍（舊欄位在改寫後已失效）
+    fn finish_block_edit(&mut self, start_row: usize, end_row: usize) {
+        self.view.invalidate_cache();
+        self.select_whole_lines(start_row, end_row);
+        self.cursor.row = start_row;
+        self.cursor.col = 0;
+        self.cursor.desired_visual_col = 0;
+    }
+
+    // ── 光標移動與選擇 ──
+
+    /// 移動光標並清除選取
+    fn move_cursor(&mut self, direction: Direction) {
+        self.step_cursor(direction);
+        self.selection = None;
+    }
+
+    fn step_cursor(&mut self, direction: Direction) {
+        let page_rows = self.view.get_effective_screen_rows(self.debug_mode);
+        let (buffer, view) = (&self.buffer, &self.view);
+        match direction {
+            Direction::Up => self.cursor.move_up(buffer, view),
+            Direction::Down => self.cursor.move_down(buffer, view),
+            Direction::Left => self.cursor.move_left(buffer, view),
+            Direction::Right => self.cursor.move_right(buffer, view),
+            Direction::Home => self.cursor.move_to_line_start(),
+            Direction::End => self.cursor.move_to_line_end(buffer, view),
+            Direction::FileStart => self.cursor.move_to_file_start(view),
+            Direction::FileEnd => self.cursor.move_to_file_end(buffer, view),
+            Direction::PageUp => self.cursor.move_page_up(buffer, view, page_rows),
+            Direction::PageDown => self.cursor.move_page_down(buffer, view, page_rows),
+            Direction::TenthUp => self.jump_tenth(true),
+            Direction::TenthDown => self.jump_tenth(false),
+        }
+    }
+
+    /// 沒有選取時，在光標處建立空選取
+    fn start_selection(&mut self) {
+        let here = (self.cursor.row, self.cursor.col);
+        self.selection.get_or_insert(Selection {
+            start: here,
+            end: here,
+        });
+    }
+
+    fn extend_selection(&mut self, direction: Direction) {
+        self.start_selection();
+        self.step_cursor(direction);
+        if let Some(sel) = &mut self.selection {
+            sel.end = (self.cursor.row, self.cursor.col);
+        }
+    }
+
+    fn select_all(&mut self) {
+        let last_line = self.buffer.line_count().saturating_sub(1);
+        self.select_whole_lines(0, last_line);
+        self.cursor.row = last_line;
+        self.cursor.col = self.line_len(last_line);
+    }
+
+    fn toggle_selection_mode(&mut self) {
+        self.selection_mode = !self.selection_mode;
+        if self.selection_mode {
+            self.start_selection();
+        }
+        self.message = Some(format!(
+            "Selection Mode: {}",
+            if self.selection_mode { "ON" } else { "OFF" }
+        ));
+    }
+
+    /// ESC 一次只剝一層：訊息 → 選取/選擇模式 → 搜尋模式
+    fn dismiss(&mut self) {
+        if self.message.is_some() {
+            self.message = None;
+        } else if self.selection.is_some() || self.selection_mode {
+            self.selection = None;
+            self.selection_mode = false;
+        } else {
+            self.search_mode = false; // 關閉搜尋模式（保留搜尋結果）
+        }
+    }
+
+    fn prompt_go_to_line(&mut self) {
+        if let Ok(Some(input)) = crate::dialog::prompt("Go to line:", self.terminal.size()) {
+            self.go_to_line(&input);
+        }
+    }
+
+    fn go_to_line(&mut self, input: &str) {
+        let Ok(line_num) = input.trim().parse::<usize>() else {
+            self.message = Some("Please enter a valid number".to_string());
+            return;
+        };
+        if line_num > 0 && line_num <= self.buffer.line_count() {
+            self.cursor.row = line_num - 1;
+            self.cursor.col = 0;
+            self.cursor.desired_visual_col = 0;
+            self.message = Some(format!("Jumped to line {}", line_num));
+        } else {
+            self.message = Some(format!("Invalid line number: {}", line_num));
+        }
+    }
+
+    // ── 文件操作 ──
+
+    fn save(&mut self) {
+        let warning = save_warning(&self.buffer);
+        if warning.is_some() && self.save_armed != warning {
+            self.message = warning
+                .as_ref()
+                .map(|w| format!("{w} Ctrl+S again: save anyway"));
+            self.save_armed = warning;
+        } else if let Err(e) = self.buffer.save() {
+            self.message = Some(format!("Save failed: {}", e));
+        } else {
+            self.save_armed = None;
+            self.message = Some("File saved".to_string());
+        }
+    }
+
+    fn quit(&mut self) {
+        if self.buffer.is_modified() {
+            if self.quit_pending {
+                // 第二次按 Ctrl+Q，強制退出
+                self.should_quit = true;
+            } else {
+                // 第一次按 Ctrl+Q，顯示警告
+                self.quit_pending = true;
+                self.message = Some(
+                    "Unsaved changes! Press Ctrl+Q again to force quit, or Ctrl+S to save"
+                        .to_string(),
+                );
+            }
+        } else {
+            self.should_quit = true;
+        }
+    }
+
+    fn prompt_change_encoding(&mut self) {
+        let size = self.terminal.size();
+        let Ok(Some(label)) = crate::dialog::prompt("Change encoding to:", size) else {
+            return;
+        };
+        let Some(encoding) = parse_encoding_label(&label) else {
+            self.message = Some(format!("Unsupported encoding: {}", label));
+            return;
+        };
+        // 重新載入會丟失未保存的修改：先確認
+        if self.buffer.has_file_path()
+            && self.buffer.is_modified()
+            && !crate::dialog::confirm("Unsaved changes will be lost. Continue?", size)
+                .unwrap_or(false)
+        {
+            return;
+        }
+        self.apply_encoding(encoding);
+    }
+
+    /// 有檔案路徑則以新編碼重新載入（丟棄未保存的修改），否則只設定編碼
+    fn apply_encoding(&mut self, encoding: &'static encoding_rs::Encoding) {
+        if !self.buffer.has_file_path() {
+            self.buffer.change_encoding(encoding);
+            self.message = Some(format!(
+                "Encoding set to {} (will be used on save)",
+                encoding.name()
+            ));
+            return;
+        }
+        if let Err(e) = self.buffer.reload_with_encoding(encoding) {
+            self.message = Some(format!("Failed to reload file: {}", e));
+            return;
+        }
+        // 重新載入成功，重置游標
+        self.cursor = Cursor::new();
+        self.view.invalidate_cache();
+        self.message = Some(if self.buffer.is_lossy() {
+            lossy_warning(&self.buffer)
+        } else {
+            format!("Encoding changed to {} (file reloaded)", encoding.name())
+        });
+    }
+
+    // ── 搜索 ──
+
+    fn has_matches(&self) -> bool {
+        self.search_mode && self.search.match_count() > 0
+    }
+
+    fn prompt_find(&mut self) {
+        // 使用上次的搜索詞作為預設值
+        if let Ok(Some(query)) = crate::dialog::prompt_with_default(
+            "Search:",
+            self.search.get_query(),
+            self.terminal.size(),
+        ) {
+            self.find(&query);
+        }
+    }
+
+    /// 搜尋並跳到游標之後（含）的第一個匹配，沒有則回到檔首；空查詢不做任何事
+    fn find(&mut self, query: &str) {
+        if query.is_empty() {
+            return;
+        }
+        self.search.set_query(query.to_string());
+        self.search.find_matches(&self.buffer);
+        self.search_mode = self.search.match_count() > 0; // 沒有結果就關閉搜尋模式
+        if !self.search_mode {
+            self.message = Some(format!("No matches found for '{}'", query));
+            return;
+        }
+
+        let cursor_byte: usize = self
+            .buffer
+            .get_line_content(self.cursor.row)
+            .chars()
+            .take(self.cursor.col)
+            .map(char::len_utf8)
+            .sum();
+        if let Some((row, byte_col)) = self.search.select_from(self.cursor.row, cursor_byte) {
+            self.jump_to_match(row, byte_col);
+            self.message = Some(format!(
+                "Found {} matches, at {} (ESC to exit search mode)",
+                self.search.match_count(),
+                self.search.current_index() + 1
+            ));
+        }
+    }
+
+    fn find_next(&mut self) {
+        let found = self.search.next_match();
+        self.show_match(found);
+    }
+
+    fn find_prev(&mut self) {
+        let found = self.search.prev_match();
+        self.show_match(found);
+    }
+
+    fn show_match(&mut self, found: Option<(usize, usize)>) {
+        if let Some((row, byte_col)) = found {
+            self.jump_to_match(row, byte_col);
+            self.message = Some(format!(
+                "Match {}/{} (ESC to exit search mode)",
+                self.search.current_index() + 1,
+                self.search.match_count()
+            ));
+        }
+    }
+
+    // ── 視圖控制 ──
+
+    fn resize(&mut self) -> Result<()> {
+        self.terminal.update_size()?; // 對話框依賴 terminal.size()，必須同步更新
+        self.view.update_size();
+        self.resync_cursor();
+        Ok(())
+    }
+
+    /// 切換顯示模式（單行/多行）
+    fn toggle_display_mode(&mut self) {
+        self.view.toggle_display_mode();
+        self.resync_cursor();
+        self.message = Some(format!(
+            "Display Mode: {}",
+            self.view.get_display_mode_name()
+        ));
+    }
+
+    #[cfg(feature = "syntax-highlighting")]
+    fn toggle_syntax_highlight(&mut self) {
+        self.highlight_enabled = !self.highlight_enabled;
+        self.message = Some(format!(
+            "Syntax Highlight: {}",
+            if self.highlight_enabled {
+                "Enabled"
+            } else {
+                "Disabled"
+            }
+        ));
+    }
+
+    fn show_help(&mut self) {
+        if let Err(e) = crate::dialog::show_help(self.terminal.size()) {
+            self.message = Some(format!("Failed to show help: {}", e));
+        }
+        // 重新繪製編輯器畫面
+        self.view.invalidate_cache();
     }
 
     fn has_selection(&self) -> bool {
@@ -1170,6 +1004,31 @@ impl Editor {
         };
         self.cursor
             .set_position(&self.buffer, &self.view, self.cursor.row, self.cursor.col);
+    }
+
+    /// 複製選取（或整行）後關閉選擇模式並清除選擇範圍
+    /// use_system: true 表示使用系統剪貼簿，false 表示僅使用內部剪貼簿
+    fn do_copy(&mut self, use_system: bool) {
+        let text = self.get_copy_text();
+        self.set_clipboard_text(text, use_system);
+        self.selection_mode = false;
+        self.selection = None;
+    }
+
+    /// 貼上剪貼簿內容；use_system 同 do_copy
+    fn do_paste(&mut self, use_system: bool) {
+        let text = self.get_clipboard_text(use_system);
+        self.paste_text(text);
+        self.selection_mode = false; // 貼上後關閉選擇模式
+    }
+
+    /// Bracketed Paste 直接貼上文字
+    fn paste_bracketed(&mut self, text: String) {
+        if self.has_selection() {
+            self.delete_selection();
+        }
+        self.paste_text(text);
+        self.selection_mode = false; // 貼上後關閉選擇模式
     }
 
     /// 剪切：複製選取（或整行）後刪除
@@ -1341,6 +1200,12 @@ impl Editor {
             start: (start_row, 0),
             end: (end_row, self.line_len(end_row)),
         });
+    }
+
+    /// 選取涵蓋的列範圍（含頭尾）
+    fn selected_rows(&self) -> Option<(usize, usize)> {
+        let sel = self.selection?;
+        Some((sel.start.min(sel.end).0, sel.start.max(sel.end).0))
     }
 
     /// 行的字元數（不含換行符）
