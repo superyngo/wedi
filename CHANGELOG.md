@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - fix: show the tag's notes on the GitHub Release page instead of the release commit's subject (B36)
 - docs: add `docs/note/` with lessons on GitHub Release text from an annotated tag
 - docs: mark the GitHub Release lessons as absorbed; add one on `#` headings lost from tags
+- docs: the tag is overwritten only when the checkout step has no `ref:` input
 - docs: code audit 2026-12-23, findings opened as B37–B48
 - docs: record the B40 decision (keep owner and group, write in place as the fallback)
 - fix: clear the old selection and search after a jump or reload. Typing after Go to line
