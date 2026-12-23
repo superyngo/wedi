@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-23
 
+- chore: update anyhow, tempfile and rustix for security advisories (B30). `cargo audit` still lists
+  `bincode` as unmaintained; it only reads data embedded in the binary
 - fix: leave lines over 10,000 bytes unhighlighted so they stay editable. One key on a 1.18 MB line took 3.6 s,
   now 0.17 s; a comment or string opened inside such a line does not color the lines after it (B27)
 - fix: warn before saving over a file changed on disk; press Ctrl+S again to save anyway (B32)
