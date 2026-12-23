@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - fix: show the tag's notes on the GitHub Release page instead of the release commit's subject (B36)
 - docs: add `docs/note/` with lessons on GitHub Release text from an annotated tag
 - docs: code audit 2026-12-23, findings opened as B37–B48
+- docs: record the B40 decision (keep owner and group, write in place as the fallback)
 
 ## [v0.10.2] - 2026-12-23
 

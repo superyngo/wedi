@@ -74,6 +74,7 @@ Effort: S = one function and a test; M = several functions, or a design choice; 
   leave it owned by root. A single file mounted into a container can't be renamed over.
 - **Fix:** restore owner and group on Unix; when that, or creating the temp file, isn't possible, write
   in place. Writing in place gives up crash safety for those files, so this is the owner's choice.
+  **Decided 2026-12-23:** do this.
   **Effort:** M.
 
 ### B41 After 1,000 undo steps, unsaved text counts as saved
