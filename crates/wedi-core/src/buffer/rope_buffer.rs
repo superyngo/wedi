@@ -729,7 +729,8 @@ fn is_utf16(encoding: &'static encoding_rs::Encoding) -> bool {
 }
 
 /// 原子寫檔：先寫入同目錄的暫存檔並 fsync，再 rename 覆蓋目標。
-/// 符號連結寫入其指向的檔案；保留原檔權限；唯讀檔案維持拒絕寫入。
+/// 符號連結寫入其指向的檔案；保留原檔權限、擁有者與群組；唯讀檔案維持拒絕寫入。
+/// 無法建立暫存檔、還原擁有者或 rename 時才原地寫入（中途當機可能留下不完整的檔案）。
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
 
@@ -747,21 +748,62 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         anyhow::bail!("File is read-only: {}", target.display());
     }
 
-    let (mut file, temp) = create_temp(temp_names(&target), existing.is_some())?;
-    let result = (|| -> Result<()> {
+    let (mut file, temp) = match create_temp(temp_names(&target), existing.is_some()) {
+        Err(e) if existing.is_some() && e.downcast_ref().is_some_and(is_refused) => {
+            return write_in_place(&target, bytes);
+        }
+        created => created?,
+    };
+    // Ok(false)：無法取代原檔，改為原地寫入
+    let replaced = (|| -> Result<bool> {
+        // 先還原擁有者再設權限：chown 會清掉 setuid/setgid
+        #[cfg(unix)]
+        if let Some(meta) = &existing {
+            use std::os::unix::fs::{fchown, MetadataExt};
+            let temp_meta = file.metadata()?;
+            if (temp_meta.uid(), temp_meta.gid()) != (meta.uid(), meta.gid())
+                && fchown(&file, Some(meta.uid()), Some(meta.gid())).is_err()
+            {
+                return Ok(false);
+            }
+        }
         file.write_all(bytes)?;
         if let Some(meta) = &existing {
             file.set_permissions(meta.permissions())?;
         }
         file.sync_all()?;
-        fs::rename(&temp, &target)?;
-        Ok(())
+        match fs::rename(&temp, &target) {
+            Err(e) if existing.is_some() && is_refused(&e) => Ok(false),
+            renamed => Ok(renamed.map(|()| true)?),
+        }
     })();
-    if result.is_err() {
-        // 失敗時移除自己建立的暫存檔，原檔不受影響
+    if !matches!(replaced, Ok(true)) {
+        // 移除自己建立的暫存檔，原檔不受影響
         let _ = fs::remove_file(&temp);
     }
-    result
+    if !replaced? {
+        write_in_place(&target, bytes)?;
+    }
+    Ok(())
+}
+
+/// 系統不允許建立暫存檔或取代目標（唯讀目錄、sticky 目錄、單檔掛載）；磁碟滿等錯誤不算
+fn is_refused(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{PermissionDenied, ResourceBusy};
+    matches!(e.kind(), PermissionDenied | ResourceBusy)
+}
+
+fn write_in_place(target: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .open(target)
+        .map_err(|e| anyhow::anyhow!("Can't write {}: {e}", target.display()))?;
+    file.write_all(bytes)
+        .and_then(|()| file.set_len(bytes.len() as u64))
+        .and_then(|()| file.sync_all())
+        .map_err(|e| anyhow::anyhow!("{e}. The file on disk may be incomplete"))
 }
 
 /// Temp file names beside `target`, each with a random part.
@@ -1214,6 +1256,50 @@ mod tests {
         fs::write(&plain, "a").unwrap();
         write_atomic(&new, b"a").unwrap();
         assert_eq!(mode(&new), mode(&plain));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_save_keeps_group() {
+        // B40：rename 換上的新檔會變成使用者的預設群組
+        use std::os::unix::fs::{chown, MetadataExt};
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("f");
+        fs::write(&path, "a").unwrap();
+        let before = fs::metadata(&path).unwrap();
+        let ids = std::process::Command::new("id").arg("-G").output().unwrap();
+        let ids = String::from_utf8(ids.stdout).unwrap();
+        let mut groups = ids.split_whitespace().map(|g| g.parse::<u32>().unwrap());
+        let Some(group) = groups.find(|&g| g != before.gid()) else {
+            return; // 只屬於一個群組時無法測試
+        };
+        chown(&path, None, Some(group)).unwrap();
+        write_atomic(&path, b"b").unwrap();
+        let after = fs::metadata(&path).unwrap();
+        assert_eq!((after.uid(), after.gid()), (before.uid(), group));
+        assert_ne!(after.ino(), before.ino(), "仍應以 rename 取代");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_save_in_read_only_directory_writes_in_place() {
+        // B40：檔案可寫但目錄不可寫時，暫存檔建不起來
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("f");
+        fs::write(&path, "a long line").unwrap();
+        let inode = fs::metadata(&path).unwrap().ino();
+        let set_mode = |mode| {
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(0o555);
+        let saved = write_atomic(&path, b"short");
+        let new_file = write_atomic(&dir.path().join("new"), b"x");
+        set_mode(0o755);
+        saved.unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"short");
+        assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+        assert!(new_file.is_err());
     }
 
     #[test]

@@ -81,8 +81,10 @@ Lines over `MAX_HIGHLIGHT_LINE_BYTES` (10,000) are shown without color and skipp
 a comment or string opened inside one does not carry over to the next line.
 
 **Save.** `RopeBuffer` encodes the rope with the save encoding (`encoding_rs`). `write_atomic`
-writes a new temp file beside the target, copies the target's permissions, and renames it over the
-target. The temp file is created exclusively, so an existing path or symlink is never opened.
+writes a new temp file beside the target, copies the target's owner, group and permissions, and renames
+it over the target. The temp file is created exclusively, so an existing path or symlink is never opened.
+If creating the temp file or the rename is refused, or the owner can't be kept, `write_in_place` writes
+into the target instead; any other error, such as a full disk, fails the save and leaves the target alone.
 The buffer remembers the file's size and modification time from the last load or save; if they
 differ at Ctrl+S (`changed_on_disk`), or decoding was lossy, the first press only warns.
 

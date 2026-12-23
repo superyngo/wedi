@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - changed: Page Up / Page Down move one screen of rows; they used to skip the rest of a long line
   - changed: the top of the screen can be the middle of a line; the line number shows only on its first row
   - fix: after a far jump into wrapped text, the target line is on screen right away
+- fix: keep the owner and group when saving. `sudo wedi` on another user's file left it owned by root (B40)
+  - fix: files in a directory you can't write to, and single files mounted into a container, can be saved.
+    These are written directly, so a crash or full disk during the save can leave them incomplete
+  - changed: saving a file you have no write access to fails, even in your own directory; it used to
+    replace the file with one you own
 
 ## [v0.10.2] - 2026-12-23
 
