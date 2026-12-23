@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-23
 
+- fix: keep the text when changing the encoding (Ctrl+E) of a file that was deleted or moved on disk.
+  It was replaced by an empty buffer with no undo. A new file that was never saved now keeps its
+  text too, without the "Unsaved changes will be lost" prompt (B34)
 - fix: draw the cursor on the right row after commands on wrapped lines: Go to line, Cut, Paste,
   Select all, Tab/Shift+Tab and comment toggling (B33)
 - refactor: use windows-sys instead of winapi. The `wedi` package itself no longer needs

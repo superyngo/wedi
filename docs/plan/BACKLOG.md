@@ -9,7 +9,6 @@ last checked against the tree — not when it was opened.
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
-| B34 | 2026-12-23 | 2026-12-23 | P2 | Changing the encoding (Ctrl+E) after the file was deleted or moved on disk replaces the text on screen with an empty buffer, with no warning and no undo: `reload_with_encoding` treats a missing path as a new empty file. Found while testing B28 | `crates/wedi-core/src/buffer/rope_buffer.rs` `RopeBuffer::reload_with_encoding` | S | Ctrl+E on a file that no longer exists reports an error and keeps the text; test covers it |
 
 ## Pending verification
 
@@ -75,4 +74,5 @@ Known, deliberately not scheduled.
 | B29 | `src/lib.rs` only re-exported `wedi_core`, and crates.io lists no reverse dependencies for `wedi`. Removed; library users depend on `wedi-core` | `f888ae2` `refactor: remove the wedi library target, record where syntaxes.bin came from` (2026-12-23) |
 | B31 | `syntaxes.bin` is byte-identical to bat `v0.26.0` (git blob `3e3ab9708975`), recorded in ARCHITECTURE.md Assets. It was first added 2025-11-27 (`21a09aa`), not 2026-01-12 | `f888ae2` `refactor: remove the wedi library target, record where syntaxes.bin came from` (2026-12-23) |
 | B22 | Dependency drift. `crossterm` 0.29, `unicode-width` 0.2, `once_cell` → `LazyLock`, `serde` dropped, `winapi` → `windows-sys` 0.61, one commit each. `ropey` 2 is a beta and stays out. CI is green on Linux, Windows and macOS | `6dc0102` `refactor: use windows-sys instead of winapi` (2026-12-23) |
-| B33 | Go to line, Cut, Paste, Select all, Tab/Shift+Tab and comment toggling left `Cursor::visual_line_index` stale, so on wrapped lines the cursor was drawn on the wrong row. They now resync it; uncommenting also keeps the cursor inside the shortened line | `fix: draw the cursor on the right row after commands on wrapped lines` (2026-12-23) |
+| B33 | Go to line, Cut, Paste, Select all, Tab/Shift+Tab and comment toggling left `Cursor::visual_line_index` stale, so on wrapped lines the cursor was drawn on the wrong row. They now resync it; uncommenting also keeps the cursor inside the shortened line | `a041263` `fix: draw the cursor on the right row after commands on wrapped lines` (2026-12-23) |
+| B34 | Ctrl+E on a file deleted or moved on disk replaced the text with an empty buffer and cleared undo. It now reports an error and keeps both; a new file that was never saved keeps its text and only changes encoding | `fix: keep the text when changing the encoding of a file that is gone from disk` (2026-12-23) |

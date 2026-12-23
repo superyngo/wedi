@@ -847,7 +847,7 @@ impl Editor {
             return;
         };
         // 重新載入會丟失未保存的修改：先確認
-        if self.buffer.has_file_path()
+        if !self.buffer.is_new_file()
             && self.buffer.is_modified()
             && !crate::dialog::confirm("Unsaved changes will be lost. Continue?", size)
                 .unwrap_or(false)
@@ -857,9 +857,9 @@ impl Editor {
         self.apply_encoding(encoding);
     }
 
-    /// 有檔案路徑則以新編碼重新載入（丟棄未保存的修改），否則只設定編碼
+    /// 以新編碼重新載入檔案（丟棄未保存的修改）；尚未存在的新檔只設定編碼
     fn apply_encoding(&mut self, encoding: &'static encoding_rs::Encoding) {
-        if !self.buffer.has_file_path() {
+        if self.buffer.is_new_file() {
             self.buffer.change_encoding(encoding);
             self.message = Some(format!(
                 "Encoding set to {} (will be used on save)",
@@ -2253,6 +2253,43 @@ mod tests {
             .unwrap()
             .starts_with("Failed to reload file"));
         assert_eq!(text(&editor), before);
+
+        // 檔案已從磁碟消失：回報錯誤，內容與復原歷史都保留（B34）
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, b"abc\n").unwrap();
+        editor.apply_encoding(encoding_rs::UTF_8);
+        run(&mut editor, vec![Command::Insert('z')]);
+        std::fs::remove_file(&path).unwrap();
+        editor.apply_encoding(encoding_rs::BIG5);
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("Failed to reload file: File no longer exists on disk")
+        );
+        assert_eq!(text(&editor), "zabc\n");
+        assert_eq!(editor.buffer.save_encoding(), encoding_rs::UTF_8);
+        run(&mut editor, vec![Command::Undo]);
+        assert_eq!(text(&editor), "abc\n");
+
+        // 從未存檔的新檔：只設定編碼，保留已輸入的文字；存檔後再消失則視為遺失
+        let new_path = dir.path().join("new.txt");
+        editor.buffer = RopeBuffer::from_file_with_encoding(&new_path, &config).unwrap();
+        run(&mut editor, vec![Command::Insert('中')]);
+        editor.apply_encoding(encoding_rs::BIG5);
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("Encoding set to Big5 (will be used on save)")
+        );
+        assert_eq!(text(&editor), "中");
+        run(&mut editor, vec![Command::Save]);
+        assert_eq!(std::fs::read(&new_path).unwrap(), b"\xa4\xa4");
+        std::fs::remove_file(&new_path).unwrap();
+        editor.apply_encoding(encoding_rs::UTF_8);
+        assert_eq!(text(&editor), "中");
+        assert!(editor
+            .message
+            .as_deref()
+            .unwrap()
+            .ends_with("no longer exists on disk"));
 
         // 沒有檔案路徑：只設定編碼
         editor.buffer = RopeBuffer::new();

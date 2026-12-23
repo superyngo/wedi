@@ -1,5 +1,5 @@
 # Fix plan for the 2026-12-19 audit (B22–B32)
-Status: Done — all steps landed 2026-12-23. New bugs found on the way (B33, B34) are in BACKLOG, not in this plan
+Status: Done — all steps landed 2026-12-23. New bugs found on the way (B33, B34) were fixed afterwards; see BACKLOG
 
 Covers every open row in [BACKLOG.md](BACKLOG.md). Findings:
 [`../audit/2026-12-19-code-audit.md`](../audit/2026-12-19-code-audit.md). Each step is one commit

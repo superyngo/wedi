@@ -716,6 +716,10 @@ impl RopeBuffer {
                 save_encoding: Some(encoding),
             };
             let new_buffer = Self::from_file_with_encoding(path, &encoding_config)?;
+            // 路徑不存在時會得到空緩衝區：不可用它取代現有內容
+            if new_buffer.disk.is_none() {
+                anyhow::bail!("File no longer exists on disk");
+            }
 
             // 重置內容但保留檔案路徑
             self.rope = new_buffer.rope;
@@ -742,9 +746,9 @@ impl RopeBuffer {
         // 不標記為已修改，因為只是改變未來的編碼設定
     }
 
-    /// 檢查是否有檔案路徑
-    pub fn has_file_path(&self) -> bool {
-        self.file_path.is_some()
+    /// 磁碟上沒有對應的檔案，且從未載入或存檔過（未命名或尚未建立的新檔）
+    pub fn is_new_file(&self) -> bool {
+        self.disk.is_none() && !self.file_path.as_deref().is_some_and(Path::exists)
     }
 }
 
