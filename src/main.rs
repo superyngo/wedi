@@ -27,11 +27,8 @@ fn parse_encoding(
     let save_encoding = if let Some(enc_str) = to_encoding {
         // 用戶指定了存檔編碼
         Some(parse_single_encoding(enc_str)?)
-    } else if let Some(enc_str) = from_encoding {
-        // 沒有指定存檔編碼，但有讀取編碼，使用讀取編碼
-        Some(parse_single_encoding(enc_str)?)
     } else {
-        // 都沒有指定，存檔編碼將在讀取後動態決定
+        // 沒有指定，存檔時沿用實際讀取的編碼
         None
     };
 

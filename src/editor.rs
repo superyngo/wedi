@@ -886,8 +886,15 @@ impl Editor {
         self.clear_selection();
         self.search_mode = false;
         self.view.invalidate_cache();
+        let used = self.buffer.read_encoding();
         self.message = Some(if self.buffer.is_lossy() {
             lossy_warning(&self.buffer)
+        } else if used != encoding {
+            format!(
+                "File has a {} byte-order mark; {} not used (file reloaded)",
+                used.name(),
+                encoding.name()
+            )
         } else {
             format!("Encoding changed to {} (file reloaded)", encoding.name())
         });
@@ -2346,6 +2353,25 @@ mod tests {
         assert_eq!(
             editor.message.as_deref(),
             Some("No matches found for 'nope'")
+        );
+    }
+
+    #[test]
+    fn test_apply_encoding_reopens_with_that_encoding() {
+        // B39：合法 UTF-8 的內容曾忽略 Ctrl+E 的編碼，存檔卻仍用它
+        let dir = TempDir::new().unwrap();
+        let mut editor = editor_with(&dir, "a.txt", b"h\0i\0\n\0");
+        editor.apply_encoding(encoding_rs::UTF_16LE);
+        assert_eq!(text(&editor), "hi\n");
+        assert_eq!(editor.buffer.save_encoding(), encoding_rs::UTF_16LE);
+        // 有 BOM 時以 BOM 為準，並告知使用者
+        let mut editor = editor_with(&dir, "b.txt", b"\xff\xfe\x2d\x4e\n\0");
+        editor.apply_encoding(encoding_rs::GBK);
+        assert_eq!(text(&editor), "中\n");
+        assert_eq!(editor.buffer.save_encoding(), encoding_rs::UTF_16LE);
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("File has a UTF-16LE byte-order mark; GBK not used (file reloaded)")
         );
     }
 

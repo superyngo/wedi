@@ -62,7 +62,7 @@ table. Terms are defined in [glossary.md](glossary.md). CLI flags are in [CLI.md
 | Ctrl+L | Toggle line numbers; sets **Display mode** to wrap when on, scroll when off |
 | Ctrl+O | Toggle **Display mode** only |
 | Ctrl+T | Toggle **Syntax highlighting** (feature `syntax-highlighting`) |
-| Ctrl+E | Change file encoding (labels as in [CLI.md](CLI.md#encodings)) |
+| Ctrl+E | Reopen with another encoding (labels as in [CLI.md](CLI.md#encodings)) |
 | F1 | Open the **Help panel** |
 
 ## Comment styles

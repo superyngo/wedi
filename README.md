@@ -176,14 +176,14 @@ wedi <filename> -e <encoding>
 - And many more...
 
 **Encoding Priority for Saving:**
-When saving files, the encoding priority is: `--to-encoding` > `--encoding` > `--from-encoding` > detected encoding from file. Press **Ctrl+E** in the editor to change the encoding.
+When saving files, the encoding priority is: `--to-encoding` > `--encoding` > the encoding the file was read with. Press **Ctrl+E** in the editor to reopen the file with another encoding. To convert a file, use `-t`.
 
 **Examples:**
 ```bash
 # Read UTF-8, save as GBK
 wedi file.txt -f utf-8 -t gbk
 
-# Read with auto-detection, save as UTF-16LE
+# Convert: read with auto-detection, save as UTF-16LE
 wedi file.txt -t utf-16le
 
 # Read GBK, save as GBK
@@ -289,7 +289,7 @@ The canonical table is [docs/reference/KEYMAP.md](docs/reference/KEYMAP.md).
 - **Ctrl+L**: Toggle line numbers (also toggles display mode)
 - **Ctrl+O**: Toggle display mode only (wrap ↔ horizontal scroll)
 - **Ctrl+T**: Toggle syntax highlighting (On/Off)
-- **Ctrl+E**: Change file encoding
+- **Ctrl+E**: Reopen with another encoding
 
 ### Help
 

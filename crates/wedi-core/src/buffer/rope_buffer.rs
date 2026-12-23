@@ -18,7 +18,7 @@ pub struct RopeBuffer {
     changed_from: Option<usize>, // 上次取用後最早被修改的行（供語法高亮快取失效）
     read_encoding: &'static encoding_rs::Encoding, // 讀取編碼
     save_encoding: &'static encoding_rs::Encoding, // 存檔編碼
-    bom: bool,                   // 原檔是否帶 BOM（存檔時保留）
+    bom: bool,                   // 以讀取編碼存檔時是否寫 BOM（原檔有，或新的 UTF-16 檔）
     lossy: bool,                 // 讀檔解碼時有無效位元組被替換為 U+FFFD
     disk: DiskStamp,             // 載入或存檔當下磁碟檔案的狀態（偵測外部修改）
 }
@@ -190,28 +190,6 @@ impl RopeBuffer {
         }
     }
 
-    /// 檢測 Unicode BOM 或 UTF-8 編碼，返回編碼和 BOM 長度，如果都不是則返回 None
-    fn detect_unicode(bytes: &[u8]) -> Option<(&'static encoding_rs::Encoding, usize)> {
-        if bytes.len() >= 3 && bytes[0..3] == [0xEF, 0xBB, 0xBF] {
-            // UTF-8 BOM
-            Some((encoding_rs::UTF_8, 3))
-        } else if bytes.len() >= 2 && bytes[0..2] == [0xFF, 0xFE] {
-            // UTF-16LE BOM
-            Some((encoding_rs::UTF_16LE, 2))
-        } else if bytes.len() >= 2 && bytes[0..2] == [0xFE, 0xFF] {
-            // UTF-16BE BOM
-            Some((encoding_rs::UTF_16BE, 2))
-        } else {
-            // 沒有 BOM，檢查是否為有效的 UTF-8
-            if std::str::from_utf8(bytes).is_ok() {
-                // 如果是有效的 UTF-8，使用 UTF-8
-                Some((encoding_rs::UTF_8, 0))
-            } else {
-                None
-            }
-        }
-    }
-
     pub fn from_file_with_encoding(path: &Path, encoding_config: &EncodingConfig) -> Result<Self> {
         // 先記錄磁碟狀態再讀取：讀取途中的外部修改也會被偵測到
         let disk = disk_stamp(path);
@@ -220,46 +198,24 @@ impl RopeBuffer {
             let bytes = fs::read(path)
                 .with_context(|| format!("Failed to read file: {}", path.display()))?;
 
-            // 編碼處理邏輯 - 簡化版本
-            // 優先級：BOM > 用戶指定 > 系統預設
-            let (read_encoding, bom_length, detected_encoding_info) =
-                if let Some((bom_encoding, bom_len)) = Self::detect_unicode(&bytes) {
-                    // 檢測到 BOM 或 UTF-8，使用檢測到的編碼
-                    let detected_info = if bom_len > 0 {
-                        format!("BOM detected: {}", bom_encoding.name())
-                    } else {
-                        "UTF-8 detected (no BOM)".to_string()
-                    };
-                    (bom_encoding, bom_len, Some((detected_info, bom_encoding)))
-                } else if let Some(specified_enc) = encoding_config.read_encoding {
-                    // 沒有檢測到，使用用戶指定的編碼
-                    (specified_enc, 0, None)
-                } else {
-                    // 沒有檢測到也沒有用戶指定，使用系統編碼
-                    let system_enc = Self::get_system_ansi_encoding();
-                    (system_enc, 0, None)
-                };
-
-            // Debug 模式：顯示編碼選擇信息
-            // if cfg!(debug_assertions) {
-            debug_log!("  File: {}", path.display());
-            if let Some((detected_info, detected_enc)) = &detected_encoding_info {
-                debug_log!("  Detected: {}", detected_info);
-                if let Some(specified_enc) = encoding_config.read_encoding {
-                    if detected_enc.name() != specified_enc.name() {
-                        debug_log!("  User specified: {} (bypassed)", specified_enc.name());
-                    }
-                }
-            } else if let Some(specified_enc) = encoding_config.read_encoding {
-                debug_log!("  User specified: {}", specified_enc.name());
+            // 優先級：BOM > 用戶指定 > 有效的 UTF-8 > 系統預設
+            let bom = encoding_rs::Encoding::for_bom(&bytes);
+            let bom_length = bom.map_or(0, |(_, len)| len);
+            let (read_encoding, source) = if let Some((enc, _)) = bom {
+                (enc, "BOM")
+            } else if let Some(enc) = encoding_config.read_encoding {
+                (enc, "user specified")
+            } else if std::str::from_utf8(&bytes).is_ok() {
+                (encoding_rs::UTF_8, "valid UTF-8")
             } else {
-                debug_log!("  System default: {}", read_encoding.name());
-            }
-            debug_log!("  Using decoding: {}", read_encoding.name());
-            // }
+                (Self::get_system_ansi_encoding(), "system default")
+            };
+            debug_log!("  File: {}", path.display());
+            debug_log!("  Using decoding: {} ({})", read_encoding.name(), source);
 
-            // 解碼為 UTF-8
-            let (decoded, _, had_errors) = read_encoding.decode(&bytes[bom_length..]);
+            // 解碼為 UTF-8；BOM 已處理，不讓 encoding_rs 再依內容改換編碼
+            let (decoded, had_errors) =
+                read_encoding.decode_without_bom_handling(&bytes[bom_length..]);
             if had_errors {
                 debug_log!("  Encoding errors detected in file: {}", path.display());
             }
@@ -268,7 +224,8 @@ impl RopeBuffer {
                 Rope::from_str(&decoded),
                 read_encoding,
                 false,
-                bom_length > 0,
+                // 空檔視同新檔
+                bom_length > 0 || (bytes.is_empty() && is_utf16(read_encoding)),
                 had_errors,
             )
         } else {
@@ -292,14 +249,17 @@ impl RopeBuffer {
             }
 
             // 尚未存在的新檔：未編輯前不算修改，直接退出不需確認
-            (Rope::new(), encoding_to_use, false, false, false)
+            (
+                Rope::new(),
+                encoding_to_use,
+                false,
+                is_utf16(encoding_to_use),
+                false,
+            )
         };
 
-        // 確定存檔編碼：優先級 --en > --dec > 實際讀取編碼
-        let save_encoding = encoding_config
-            .save_encoding
-            .or(encoding_config.read_encoding)
-            .unwrap_or(detected_encoding);
+        // 確定存檔編碼：指定的存檔編碼 > 實際讀取編碼（有 BOM 時可能不是指定的讀取編碼）
+        let save_encoding = encoding_config.save_encoding.unwrap_or(detected_encoding);
 
         // Debug 模式：顯示存檔編碼選擇信息
         // if cfg!(debug_assertions) {
@@ -500,13 +460,18 @@ impl RopeBuffer {
     }
 
     /// 以存檔編碼編碼內容：UTF-16 手動編碼（encoding_rs 的 encode 會輸出 UTF-8），
-    /// 保留原檔 BOM，遇到無法表示的字元則回傳錯誤而非寫入 `&#NNNN;`
+    /// 保留原檔 BOM（轉存成 UTF-16 時加上，否則再開啟時認不出來），
+    /// 遇到無法表示的字元則回傳錯誤而非寫入 `&#NNNN;`
     fn encode_contents(&self) -> Result<Vec<u8>> {
         let contents = self.rope.to_string();
         let enc = self.save_encoding;
-        let write_bom = self.bom && enc == self.read_encoding;
+        let write_bom = if enc == self.read_encoding {
+            self.bom
+        } else {
+            is_utf16(enc)
+        };
         let mut out = Vec::with_capacity(contents.len() + 3);
-        if enc == encoding_rs::UTF_16LE || enc == encoding_rs::UTF_16BE {
+        if is_utf16(enc) {
             let le = enc == encoding_rs::UTF_16LE;
             let units = write_bom
                 .then_some(0xFEFF)
@@ -708,12 +673,12 @@ impl RopeBuffer {
         self.read_encoding
     }
 
-    /// 使用指定編碼重新載入檔案
+    /// 使用指定編碼重新載入檔案；有 BOM 時以 BOM 為準（見 `read_encoding`）
     pub fn reload_with_encoding(&mut self, encoding: &'static encoding_rs::Encoding) -> Result<()> {
         if let Some(path) = &self.file_path.clone() {
             let encoding_config = EncodingConfig {
                 read_encoding: Some(encoding),
-                save_encoding: Some(encoding),
+                save_encoding: None,
             };
             let new_buffer = Self::from_file_with_encoding(path, &encoding_config)?;
             // 路徑不存在時會得到空緩衝區：不可用它取代現有內容
@@ -743,6 +708,7 @@ impl RopeBuffer {
     pub fn change_encoding(&mut self, encoding: &'static encoding_rs::Encoding) {
         self.read_encoding = encoding;
         self.save_encoding = encoding;
+        self.bom = is_utf16(encoding);
         // 不標記為已修改，因為只是改變未來的編碼設定
     }
 
@@ -756,6 +722,10 @@ impl Default for RopeBuffer {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn is_utf16(encoding: &'static encoding_rs::Encoding) -> bool {
+    encoding == encoding_rs::UTF_16LE || encoding == encoding_rs::UTF_16BE
 }
 
 /// 原子寫檔：先寫入同目錄的暫存檔並 fsync，再 rename 覆蓋目標。
@@ -939,31 +909,115 @@ mod tests {
         assert_eq!(decoded, "Hello, 世界!");
     }
 
+    /// 以指定的讀取／存檔編碼開啟內容為 `bytes` 的檔案
+    fn open_bytes(
+        dir: &TempDir,
+        bytes: &[u8],
+        read_encoding: Option<&'static encoding_rs::Encoding>,
+        save_encoding: Option<&'static encoding_rs::Encoding>,
+    ) -> RopeBuffer {
+        let path = dir.path().join("enc.txt");
+        fs::write(&path, bytes).unwrap();
+        let config = EncodingConfig {
+            read_encoding,
+            save_encoding,
+        };
+        RopeBuffer::from_file_with_encoding(&path, &config).unwrap()
+    }
+
+    fn saved_bytes(buffer: &mut RopeBuffer) -> Vec<u8> {
+        buffer.save().unwrap();
+        fs::read(buffer.file_path().unwrap()).unwrap()
+    }
+
     #[test]
-    fn test_encoding_override() {
-        let temp_dir = TempDir::new().unwrap();
-        let file_path = temp_dir.path().join("test_override.txt");
+    fn test_explicit_encoding_wins_over_utf8_detection() {
+        // B39：內容剛好是合法 UTF-8 時，指定的編碼曾被忽略，存檔卻仍用它
+        let dir = TempDir::new().unwrap();
+        for (enc, bytes) in [
+            (encoding_rs::UTF_16LE, &b"h\0i\0\n\0"[..]),
+            (encoding_rs::UTF_16BE, &b"\0h\0i\0\n"[..]),
+        ] {
+            let mut buffer = open_bytes(&dir, bytes, Some(enc), None);
+            assert_eq!(buffer.rope.to_string(), "hi\n");
+            assert_eq!(buffer.save_encoding(), enc);
+            // 原檔沒有 BOM：維持原樣
+            assert_eq!(saved_bytes(&mut buffer), bytes);
+        }
+        let jis = b"\x1b$B$\"\x1b(B\n";
+        let mut buffer = open_bytes(&dir, jis, Some(encoding_rs::ISO_2022_JP), None);
+        assert_eq!(buffer.rope.to_string(), "あ\n");
+        assert_eq!(saved_bytes(&mut buffer), jis);
 
-        // 創建 UTF-8 文件
-        fs::write(&file_path, "Hello, 世界!").unwrap();
+        // UTF-8 檔指定 GBK：依指定顯示，未編輯就存檔時位元組不變
+        let utf8 = "Hello, 世界!".as_bytes();
+        let mut buffer = open_bytes(&dir, utf8, Some(encoding_rs::GBK), None);
+        assert_eq!(buffer.read_encoding(), encoding_rs::GBK);
+        assert_ne!(buffer.rope.to_string(), "Hello, 世界!");
+        assert_eq!(saved_bytes(&mut buffer), utf8);
+        // 未指定時仍偵測 UTF-8；只指定存檔編碼則是轉換
+        let mut buffer = open_bytes(&dir, "中\n".as_bytes(), None, Some(encoding_rs::GBK));
+        assert_eq!(buffer.rope.to_string(), "中\n");
+        assert_eq!(saved_bytes(&mut buffer), b"\xd6\xd0\n");
+    }
 
-        // 讀取時指定 GBK 編碼
-        let mut buffer = RopeBuffer::from_file_with_encoding(
-            &file_path,
-            &EncodingConfig {
-                read_encoding: Some(encoding_rs::GBK),
+    #[test]
+    fn test_bom_wins_and_is_not_converted_silently() {
+        // B39：BOM 優先於指定的編碼；存檔沿用實際讀取的編碼，除非另外指定
+        let dir = TempDir::new().unwrap();
+        let bytes = b"\xff\xfe\x2d\x4e\n\0";
+        let gbk = Some(encoding_rs::GBK);
+        let mut buffer = open_bytes(&dir, bytes, gbk, None);
+        assert_eq!(buffer.rope.to_string(), "中\n");
+        assert_eq!(saved_bytes(&mut buffer), bytes);
+        let mut buffer = open_bytes(&dir, bytes, gbk, gbk);
+        assert_eq!(saved_bytes(&mut buffer), b"\xd6\xd0\n");
+        // 檔首連續兩個 BOM：第二個屬於內容
+        let double = b"\xff\xfe\xff\xfea\0";
+        assert_eq!(
+            saved_bytes(&mut open_bytes(&dir, double, None, None)),
+            double
+        );
+    }
+
+    #[test]
+    fn test_new_utf16_content_gets_a_bom() {
+        // B39：wedi 自己存出的 UTF-16 檔曾沒有 BOM，再開啟時讀不回來
+        let dir = TempDir::new().unwrap();
+        let le = Some(encoding_rs::UTF_16LE);
+        let with_bom = b"\xff\xfeh\0i\0";
+        // 轉換既有檔案，重複存檔結果相同
+        let mut buffer = open_bytes(&dir, b"hi", None, le);
+        assert_eq!(saved_bytes(&mut buffer), with_bom);
+        assert_eq!(saved_bytes(&mut buffer), with_bom);
+        // 空檔
+        for (read, save) in [(le, None), (None, le), (le, le)] {
+            let mut buffer = open_bytes(&dir, b"", read, save);
+            buffer.insert(0, "hi");
+            assert_eq!(saved_bytes(&mut buffer), with_bom);
+        }
+        // 尚未存在的檔案：命令列指定，或開啟後才改編碼
+        for (i, read) in [le, None].into_iter().enumerate() {
+            let config = EncodingConfig {
+                read_encoding: read,
                 save_encoding: None,
-            },
-        )
-        .unwrap();
-        buffer.set_save_encoding(encoding_rs::GBK);
-
-        // 保存時應該使用 GBK
-        buffer.save_to(&file_path).unwrap();
-
-        let saved_bytes = fs::read(&file_path).unwrap();
-        let (decoded, _, _) = encoding_rs::GBK.decode(&saved_bytes);
-        assert_eq!(decoded, "Hello, 世界!");
+            };
+            let path = dir.path().join(format!("new{i}.txt"));
+            let mut buffer = RopeBuffer::from_file_with_encoding(&path, &config).unwrap();
+            buffer.change_encoding(encoding_rs::UTF_16LE);
+            buffer.insert(0, "hi");
+            assert_eq!(saved_bytes(&mut buffer), with_bom);
+        }
+        // 改回 UTF-8 的新檔不帶 BOM
+        let config = EncodingConfig {
+            read_encoding: le,
+            save_encoding: None,
+        };
+        let path = dir.path().join("back.txt");
+        let mut buffer = RopeBuffer::from_file_with_encoding(&path, &config).unwrap();
+        buffer.change_encoding(encoding_rs::UTF_8);
+        buffer.insert(0, "hi");
+        assert_eq!(saved_bytes(&mut buffer), b"hi");
     }
 
     #[test]

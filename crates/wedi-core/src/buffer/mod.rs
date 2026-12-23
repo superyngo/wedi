@@ -19,7 +19,8 @@ pub fn parse_encoding_label(label: &str) -> Option<&'static encoding_rs::Encodin
         "shift-jis" | "shift_jis" | "sjis" => Some(encoding_rs::SHIFT_JIS),
         "big5" | "cp950" => encoding_rs::Encoding::for_label(b"big5"),
         "cp1252" | "windows-1252" => Some(encoding_rs::WINDOWS_1252),
-        _ => encoding_rs::Encoding::for_label(label.as_bytes()),
+        // 不接受無法解碼的 replacement：它會把整個檔案變成一個 U+FFFD
+        _ => encoding_rs::Encoding::for_label_no_replacement(label.as_bytes()),
     }
 }
 
@@ -38,6 +39,15 @@ pub fn unsupported_encoding_message(label: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_undecodable_labels_are_refused() {
+        // B39：這些標籤對應到 replacement，整個檔案會變成一個 U+FFFD
+        for label in ["iso-2022-kr", "hz-gb-2312", "replacement"] {
+            assert!(parse_encoding_label(label).is_none(), "{label}");
+        }
+        assert!(parse_encoding_label("euc-kr").is_some());
+    }
 
     #[test]
     fn test_listed_encodings_are_supported() {

@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and editing keys now act as if there were no selection; copy used to empty the clipboard (B45)
 - fix: keep [modified] when undo can't get back to the original text. Past 1,000 undo steps
   the rest counted as saved, and Ctrl+Q quit without a warning (B41)
+- fix: read the file with the encoding given by -f, -e or Ctrl+E. It was ignored when the
+  bytes were valid UTF-8 but still used on save, which ruined UTF-16 files without a byte-order mark (B39)
+  - changed: Ctrl+E, `-f gbk` and `-e gbk` no longer convert a UTF-8 file, they show it as GBK; use `-t gbk`
+  - a file with a byte-order mark is saved in its own encoding when only `-f` is given or after Ctrl+E,
+    which says so
+  - new, empty and converted UTF-16 files get a byte-order mark, so wedi can open them again
+  - encodings that can't be decoded, such as `iso-2022-kr`, are refused
 
 ## [v0.10.2] - 2026-12-23
 

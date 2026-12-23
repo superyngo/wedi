@@ -25,9 +25,12 @@ wedi [OPTIONS] [FILE]
 
 ## Encodings
 
-Read encoding: `--from-encoding` > `--encoding` > auto-detected. Save encoding: `--to-encoding` >
-`--encoding` > `--from-encoding` > the file's detected encoding.
-A UTF-8 or UTF-16 byte-order mark is kept on save while the save encoding is unchanged. A character the
+Read encoding: byte-order mark > `--from-encoding` > `--encoding` > UTF-8 if the bytes are valid UTF-8 >
+the system encoding. Save encoding: `--to-encoding` > `--encoding` > the encoding the file was read with.
+Ctrl+E reopens the file with the given encoding and saves with the encoding it was read with. To convert
+a file, use `-t`: `wedi file.txt -t gbk`. `-f gbk`, `-e gbk` or Ctrl+E on a UTF-8 file shows wrong text.
+A UTF-8 or UTF-16 byte-order mark is kept on save while the save encoding is unchanged. New or empty files
+saved as UTF-16, and files converted to it, get one; a UTF-16 file without one stays without. A character the
 save encoding can't represent makes the save fail with `Save failed: '<char>' (U+XXXX) can't be saved as <ENC>`;
 the file on disk is left untouched.
 If the file has bytes that are invalid in the read encoding, they show as `�` and the status bar warns on open;
@@ -46,7 +49,7 @@ Labels (`wedi_core::buffer::parse_encoding_label`, shared with Ctrl+E), case-ins
 | `shift-jis`, `shift_jis`, `sjis` | Shift-JIS |
 | `big5`, `cp950` | Big5 |
 | `cp1252`, `windows-1252` | Windows-1252 |
-| anything else | Any WHATWG label accepted by `encoding_rs::Encoding::for_label` |
+| anything else | Any WHATWG label accepted by `encoding_rs::Encoding::for_label_no_replacement` |
 
 An unknown label is refused with `Unsupported encoding: <label>` and a list of the main encodings.
 

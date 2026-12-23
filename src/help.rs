@@ -103,7 +103,7 @@ pub fn get_help_sections() -> Vec<HelpSection> {
         vec![
             (
                 "Ctrl+E",
-                "Change file encoding (utf-8, gbk, big5, shift-jis, etc.)",
+                "Reopen with another encoding (utf-8, gbk, big5, shift-jis, etc.)",
             ),
             ("F1", "Show this help"),
         ],
