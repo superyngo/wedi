@@ -1,7 +1,7 @@
 use anyhow::Result;
 use std::path::Path;
 use wedi_core::{
-    buffer::{parse_encoding_label, EncodingConfig, RopeBuffer},
+    buffer::{parse_encoding_label, unsupported_encoding_message, EncodingConfig, RopeBuffer},
     comment::CommentHandler,
     cursor::Cursor,
     keymap::{handle_key_event, Command, Direction},
@@ -843,7 +843,7 @@ impl Editor {
             return;
         };
         let Some(encoding) = parse_encoding_label(&label) else {
-            self.message = Some(format!("Unsupported encoding: {}", label));
+            self.message = Some(unsupported_encoding_message(&label));
             return;
         };
         // 重新載入會丟失未保存的修改：先確認

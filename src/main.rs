@@ -43,7 +43,7 @@ fn parse_encoding(
 
 fn parse_single_encoding(enc_str: &str) -> Result<&'static encoding_rs::Encoding> {
     wedi_core::buffer::parse_encoding_label(enc_str)
-        .ok_or_else(|| anyhow::anyhow!("Unsupported encoding: {}", enc_str))
+        .ok_or_else(|| anyhow::anyhow!(wedi_core::buffer::unsupported_encoding_message(enc_str)))
 }
 
 #[derive(Debug)]

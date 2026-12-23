@@ -9,7 +9,6 @@ last checked against the tree — not when it was opened.
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
-| B35 | 2026-12-23 | 2026-12-23 | P3 | The "Unsupported encoding" error doesn't say which encodings are accepted (owner request) | `parse_single_encoding` in `src/main.rs`, `Editor::prompt_change_encoding` in `src/editor.rs` | S | `wedi -f utf x` and Ctrl+E with `utf` both list the main encodings |
 
 ## Pending verification
 
@@ -76,3 +75,4 @@ Known, deliberately not scheduled.
 | B22 | Dependency drift. `crossterm` 0.29, `unicode-width` 0.2, `once_cell` → `LazyLock`, `serde` dropped, `winapi` → `windows-sys` 0.61, one commit each. `ropey` 2 is a beta and stays out. CI is green on Linux, Windows and macOS. The owner confirmed on a real Windows machine (2026-12-23): copy and paste with Chinese text, and a Big5 file opened without an encoding option under code page 950 | `6dc0102` `refactor: use windows-sys instead of winapi` (2026-12-23) |
 | B33 | Go to line, Cut, Paste, Select all, Tab/Shift+Tab and comment toggling left `Cursor::visual_line_index` stale, so on wrapped lines the cursor was drawn on the wrong row. They now resync it; uncommenting also keeps the cursor inside the shortened line | `a041263` `fix: draw the cursor on the right row after commands on wrapped lines` (2026-12-23) |
 | B34 | Ctrl+E on a file deleted or moved on disk replaced the text with an empty buffer and cleared undo. It now reports an error and keeps both; a new file that was never saved keeps its text and only changes encoding | `fix: keep the text when changing the encoding of a file that is gone from disk` (2026-12-23) |
+| B35 | The "Unsupported encoding" error didn't say which encodings are accepted (owner request). The command line and Ctrl+E now share one message that lists the main ones | `feat: list the main encodings when an encoding name is not supported` (2026-12-23) |

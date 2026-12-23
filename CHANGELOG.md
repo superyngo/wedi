@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-23
 
+- feat: list the main encodings when an encoding name is not supported, on the command line and in Ctrl+E (B35)
 - docs: describe the current highlighting strategy in the README
 - fix: keep the text when changing the encoding (Ctrl+E) of a file that was deleted or moved on disk.
   It was replaced by an empty buffer with no undo. A new file that was never saved now keeps its

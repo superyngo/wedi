@@ -22,3 +22,28 @@ pub fn parse_encoding_label(label: &str) -> Option<&'static encoding_rs::Encodin
         _ => encoding_rs::Encoding::for_label(label.as_bytes()),
     }
 }
+
+/// Main encoding labels, most common first; the status bar may cut off the end of the list.
+const MAIN_ENCODING_LABELS: [&str; 6] = ["utf-8", "utf-16le", "big5", "gbk", "shift-jis", "cp1252"];
+
+/// Error text for a label [`parse_encoding_label`] doesn't know; lists the main encodings.
+pub fn unsupported_encoding_message(label: &str) -> String {
+    format!(
+        "Unsupported encoding: {} (try {}, ...)",
+        label,
+        MAIN_ENCODING_LABELS.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_listed_encodings_are_supported() {
+        for label in MAIN_ENCODING_LABELS {
+            assert!(parse_encoding_label(label).is_some(), "{label}");
+        }
+        assert!(parse_encoding_label("utf").is_none());
+    }
+}

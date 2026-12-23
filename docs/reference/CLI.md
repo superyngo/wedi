@@ -48,6 +48,8 @@ Labels (`wedi_core::buffer::parse_encoding_label`, shared with Ctrl+E), case-ins
 | `cp1252`, `windows-1252` | Windows-1252 |
 | anything else | Any WHATWG label accepted by `encoding_rs::Encoding::for_label` |
 
+An unknown label is refused with `Unsupported encoding: <label>` and a list of the main encodings.
+
 ## Themes
 
 `--list-themes` prints the set; the default is `base16-eighties.dark`. Built-ins: InspiredGitHub,

@@ -32,7 +32,9 @@ fn unsupported_encodings_are_rejected() {
     ] {
         wedi(&[flag, "no-such-encoding", "x.txt"])
             .failure()
-            .stderr(contains("Unsupported encoding: no-such-encoding"));
+            .stderr(contains(
+                "Unsupported encoding: no-such-encoding (try utf-8, utf-16le, big5, gbk, shift-jis, cp1252, ...)",
+            ));
     }
 }
 
