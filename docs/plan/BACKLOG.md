@@ -11,7 +11,6 @@ From the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md); `probe.py` 
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
-| B49 | 2026-12-23 | 2026-12-23 | P1 | The published v0.11.0 binaries report `wedi 0.10.2`. The tag was put on `eb00169`, the commit before the version bump `b8b34e7`; the program code is the same. The bump also missed `Cargo.lock`, fixed right after | `git rev-parse v0.11.0^{commit}`; `wedi --version` from the release's macOS and Linux files | S | The files on the latest release page report that release's version |
 
 ## Pending verification
 
@@ -20,8 +19,6 @@ Landed, but the check needs a platform or pipeline not available locally.
 | Item | Closed by | Verifies when | Fallback |
 |---|---|---|---|
 | B18 clipboard fallback and AltGr (audit F19, F20). `pipe_to`/`read_from` treat a non-zero exit as failure; Windows checks `OpenClipboard`/`SetClipboardData`; Editor falls back to the internal clipboard with a message; `CONTROL\|ALT` + non-letter char inserts. Verified on macOS (normal and with no clipboard tools on `PATH`) | `c6493cc` `fix: fall back to the internal clipboard when the system one fails` (2026-09-24) | Copy/paste over SSH on Linux falls back internally; AltGr+Q types `@` on a German Windows layout | Unit tests in `clipboard.rs` and `bindings.rs` (Linux runs them in CI) |
-| B36 GitHub Release page showed the release commit's subject instead of the tag's notes. `actions/checkout@v4` fetches the annotated tag, then overwrites it with `+<commit sha>:refs/tags/<tag>` (log of run 51223206846), so `Get tag message` in `.github/workflows/release.yml` read the commit message. The step now fetches the tag again first. Its script, run in a clone in the state checkout leaves, outputs v0.10.2's full notes | `fix: show the tag's notes on the GitHub Release page` (2026-12-23) | The next release's page shows the tag's notes without a manual edit | `gh release edit <tag> --notes-file <file>`, as done for v0.10.2 |
-| B48 Release workflow gave every job write access and built with whatever `cross` and release action were newest. In `release.yml` only the `release` job can write; `cross` is pinned to `17db8322` (built v0.10.2) and `softprops/action-gh-release` to the v3.1.0 commit; official actions run on Node 24; a manual run builds all targets without publishing. `ci.yml` also tests without default features and runs `cargo audit`. Left movable: `cross` container images, `dtolnay/rust-toolchain`, `rust-cache` (all without write access). Manual run 51269489301: all 12 targets built, no Node 20 notice, `release` job skipped | `ci: limit release permissions and pin the release tools` (2026-12-23) | The next tag publishes a release with 12 files and `SHA256SUMS` | Fix the workflow, then `gh run rerun` or move the unpublished tag |
 
 ## Awaiting external
 
@@ -47,6 +44,9 @@ Known, deliberately not scheduled.
 
 | ID | Finding | Closed by |
 |---|---|---|
+| B49 | The v0.11.0 binaries report `wedi 0.10.2` (tag put on the commit before the version bump) | v0.11.1 (2026-12-23): same code released from the version-bump commit; its macOS and Linux aarch64 files report 0.11.1, and the v0.11.0 page points to it |
+| B48 | Release workflow gave every job write access and used unpinned release tools | v0.11.0 (2026-12-23): tag push published 12 files and `SHA256SUMS`, checksums OK |
+| B36 | GitHub Release page showed the release commit's subject instead of the tag's notes | v0.11.0 (2026-12-23): the release page showed the tag's notes without a manual edit |
 | B14 | Clippy `-D warnings` failed (`items_after_test_module`; unused `mut` without default features) | `d502b3c` `fix: make clippy -D warnings pass` (2026-09-24) |
 | B12 | Each render leaked a cloned `Theme` (~9 KB); R4 now +368 KiB over 800 redraws (was +7,664 KiB) | `e00467f` `fix: stop leaking a syntax theme per render` (2026-09-24) |
 | B3 | Stale selection after Indent/Unindent/ToggleComment/Undo panicked on Copy/Cut; block ops now reselect whole lines, Undo/Redo clear the selection, and selection bounds are clamped | `09877ca` `fix: stale selection no longer crashes copy/cut` (2026-09-24) |
