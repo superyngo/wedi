@@ -1,5 +1,5 @@
 # Code audit (2026-12-19)
-Status: In progress — findings scheduled as BACKLOG B23–B32; corrected 2026-12-23 (see Corrections)
+Status: Done — findings fixed as BACKLOG B22–B32; corrected 2026-12-23 (see Corrections)
 
 Whole-codebase re-check at `579df15` (v0.10.1, unchanged since the 2026-09-24 audit's commit
 `4a76499` — no code has landed between the two). Builds on
