@@ -11,7 +11,6 @@ From the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md); `probe.py` 
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
-| B50 | 2026-12-25 | 2026-12-25 | P2 | The release workflow does not check that the tag matches the version, so binaries can report an older one again (B49) | `.github/workflows/release.yml`: no job compares the tag with `Cargo.toml` or `Cargo.lock` | S | A tag that differs from the version in either file fails the run before any build; a manual dry run still builds. Gate added and its script checked locally on v0.11.0 and v0.11.1; dry run 51783327250 on `85fb995`: the check was skipped, 11 targets built, nothing was published; `aarch64-apple-darwin` got no runner in two attempts (GitHub capacity), so rerun that job before closing |
 
 ## Pending verification
 
@@ -45,6 +44,7 @@ Known, deliberately not scheduled.
 
 | ID | Finding | Closed by |
 |---|---|---|
+| B50 | The release workflow did not check that the tag matches the version (B49) | 2026-12-25: `verify-versions` job (`85fb995`); script checked locally on v0.11.0 (fails) and v0.11.1 (passes); dry run 51783327250 built all 12 targets with the check skipped and published nothing. First tag run is the next release |
 | B49 | The v0.11.0 binaries report `wedi 0.10.2` (tag put on the commit before the version bump) | v0.11.1 (2026-12-23): same code released from the version-bump commit; its macOS and Linux aarch64 files report 0.11.1, and the v0.11.0 page points to it |
 | B48 | Release workflow gave every job write access and used unpinned release tools | v0.11.0 (2026-12-23): tag push published 12 files and `SHA256SUMS`, checksums OK |
 | B36 | GitHub Release page showed the release commit's subject instead of the tag's notes | v0.11.0 (2026-12-23): the release page showed the tag's notes without a manual edit |
