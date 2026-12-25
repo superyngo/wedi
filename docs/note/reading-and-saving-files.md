@@ -22,7 +22,7 @@ The ownership loss was reproduced in a Linux container. Extended attributes and 
 the rename path. Symlinked targets and outside changes are covered by
 `~/repos/confy/docs/note/editing-user-files.md` lesson 4.
 
-- Sent (2026-12-25) → wens-dev-principles: new `cli` rule on what an atomic save must create and keep
+- Absorbed (2026-12-25): wens-dev-principles 2.5.0 `files.save-contract`
 
 ### 2. A named encoding beats detection, and a tool can reopen what it writes
 
@@ -32,7 +32,7 @@ and saved doubled: 24 bytes became 48. wedi made such files itself. Read by byte
 the encoding given, then detection; save with the encoding actually read; write the mark on new and
 converted UTF-16 files (B39, `095dad1`).
 
-- Sent (2026-12-25) → wens-dev-principles: new `cli` rule that an explicit input option overrides detection, and that output must be readable by the same tool
+- Absorbed (2026-12-25): wens-dev-principles 2.5.0 `files.named-encoding`
 
 ## Cases
 

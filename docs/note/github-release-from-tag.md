@@ -70,7 +70,7 @@ So: tag in a step that starts after the commit has succeeded; read the commit ID
 tag that same ID; before tagging, require a clean tree and read the version from the commit itself
 (`git show <id>:Cargo.toml`, and the lockfile), not from the working tree.
 
-- Sent (2026-12-25) → git-workflow: in release mode R.5, commit and tag become separate steps, with a clean tree and the version read from the tagged commit, lockfile included
+- Absorbed (2026-12-25): git-workflow 1.2.0 §R.5, steps 5 and 6
 
 ## Cases
 

@@ -15,7 +15,7 @@ stored bytes unchanged (BACKLOG B25, `c1f3a96`).
 `ratatui` 0.30 drops control characters from text drawn through its buffer (read in
 `ratatui-core` 0.1.2, not run), so this is mainly for programs that print directly.
 
-- Sent (2026-12-25) → wens-dev-principles: new rule that untrusted text is made visible before it is printed to a terminal
+- Absorbed (2026-12-25): wens-dev-principles 2.5.0 `cli.visible-control-chars`
 
 ### 2. A Ctrl or Alt chord is neither typed text nor an answer
 
@@ -23,7 +23,7 @@ The prompt and confirm loops ignored modifiers. Ctrl+V, Ctrl+A and Ctrl+C typed 
 Ctrl+H typed `h` instead of deleting, and Ctrl+Y answered yes to "Unsaved changes will be lost".
 Keep AltGr, which Windows reports as Ctrl+Alt (BACKLOG B44, `0073a4e`).
 
-- Sent (2026-12-25) → tui-components: the modal dialog and the baseline keymap say that `y` / `n` and text input ignore Ctrl and Alt chords
+- Absorbed (2026-12-25): tui-components 1.6.0 `contracts.md` C4, `modal-dialog.md`
 
 ### 3. A position dies with the cursor jump or the content it pointed into
 
@@ -33,7 +33,7 @@ cached wrapped row stale, so the cursor was drawn on the wrong row. A jump made 
 a cursor move, and a reload drops or recomputes everything that holds a position (BACKLOG B37, B42,
 B33; `c4f5b29`, `a041263`).
 
-- Sent (2026-12-25) → wens-dev-principles: extend the text editing contract's "bare move collapses" to jumps by command and to reloads
+- Absorbed (2026-12-25): wens-dev-principles 2.5.0 `text-editing-contract.md` (`ui.text-editing`)
 
 ### 4. A view can scroll inside an item taller than itself
 
@@ -41,7 +41,7 @@ Wrap mode scrolled by whole lines. A line longer than the screen could not be se
 screen, and text typed there was invisible. Scroll position needs an offset inside the top item, used
 alike by scrolling, drawing, cursor placement and paging (BACKLOG B38, `db69e93`).
 
-- Sent (2026-12-25) → wens-dev-principles: the scrollable list viewport covers an item taller than the viewport
+- Absorbed (2026-12-25): wens-dev-principles 2.5.0 `scrollable-list-viewport.md` (`ui.sticky-cursor`)
 
 ## Cases
 

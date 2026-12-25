@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-25
 
+- docs: the seven lessons are absorbed by the skills' repo; open B51 (glibc of the gnu builds, tests before publishing, pinned actions)
 - docs: re-pin to repo-guides 5.4.0 (instructions v8): the `conduct.approve-change` pin exempts the in-repo records `conduct.record-now` requires; no new MUST, no hunk skipped
 - ci: the release workflow builds nothing when the tag does not match `Cargo.toml`, `Cargo.lock` and the `CHANGELOG.md` heading (B50)
 - docs: record the B50 dry run and close B50; all 12 targets built

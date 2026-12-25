@@ -11,6 +11,7 @@ From the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md); `probe.py` 
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
+| B51 | 2026-12-25 | 2026-12-25 | P3 | Release workflow, behind `create-release-workflow` 1.4.0: the gnu builds run on `ubuntu-latest` and ask for glibc 2.39, so they do not start on Debian 12 or Ubuntu 22.04; the musl files do not have this limit; no test job before publishing; most actions are pinned by tag only | `.github/workflows/release.yml`; the published v0.11.1 x86_64 gnu binary asks for `GLIBC_2.39` (`readelf --version-info`), which Debian 12 (2.36) and Ubuntu 22.04 (2.35) lack; start failure seen with another tool built the same way | S | gnu legs name their image and check their glibc; the release text names the musl file first; publishing needs a test job; actions pinned to commits |
 
 ## Pending verification
 
