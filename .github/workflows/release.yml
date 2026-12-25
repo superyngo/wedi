@@ -14,8 +14,42 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # tag 與版本不符時，任何平台都不開始建置（B49）
+  verify-versions:
+    name: Verify version consistency
+    if: github.ref_type == 'tag' # 手動試跑在分支上，沒有版本可比
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check version files and CHANGELOG against the tag
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          fail=0
+          check() {
+            if [ "$2" != "$tag" ]; then
+              echo "::error::$1 is '$2', expected '$tag' (from tag ${GITHUB_REF_NAME})"
+              fail=1
+            fi
+          }
+          check "Cargo.toml [workspace.package] version" \
+            "$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          check "Cargo.toml wedi-core dependency version" \
+            "$(sed -n 's/^wedi-core = .*version = "\([^"]*\)".*/\1/p' Cargo.toml)"
+          for crate in wedi wedi-core; do
+            check "Cargo.lock $crate" \
+              "$(grep -A1 -x "name = \"$crate\"" Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')"
+          done
+          if ! grep -qF "## [v${tag}]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [v${tag}]' section"
+            fail=1
+          fi
+          exit $fail
+
   build:
     name: Build ${{ matrix.target }}
+    needs: verify-versions
+    if: ${{ !failure() && !cancelled() }} # 試跑時檢查會略過，仍要建置
     runs-on: ${{ matrix.os }}
     continue-on-error: false
     strategy:

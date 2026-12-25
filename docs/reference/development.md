@@ -148,6 +148,8 @@ Where each kind of change goes (core, flags, bindings, UI wiring) is in
 3. Commit and push. If `release.yml` changed since the last release, run it by hand first
    (`gh workflow run release.yml`); that builds every target and publishes nothing.
 4. When CI is green, tag `vX.Y.Z` and push the tag; `.github/workflows/release.yml` builds and publishes the GitHub Release.
+   Its `verify-versions` job first checks the tag against both versions in `Cargo.toml`, the `wedi` and
+   `wedi-core` entries in `Cargo.lock`, and the `CHANGELOG.md` heading; on a mismatch nothing is built.
 
 ## Common Patterns
 
