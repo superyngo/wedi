@@ -11,6 +11,7 @@ From the [2026-12-23 code audit](../audit/2026-12-23-code-audit.md); `probe.py` 
 
 | ID | Opened | Verified | Pri | Finding | Evidence | Effort | Acceptance |
 |---|---|---|---|---|---|---|---|
+| B50 | 2026-12-25 | 2026-12-25 | P2 | The release workflow does not check that the tag matches the version, so binaries can report an older one again (B49) | `.github/workflows/release.yml`: no job compares the tag with `Cargo.toml` or `Cargo.lock` | S | A tag that differs from the version in either file fails the run before any build; a manual dry run still builds |
 
 ## Pending verification
 

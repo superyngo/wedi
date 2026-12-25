@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 2026-12-25
+
+- docs: harvest seven lessons into `docs/note/` and send them to the skills' inbox; open B50, the release workflow's missing version check
+
 ### 2026-12-23
 
 - docs: mark B36, B48 and B49 done after the v0.11.0 and v0.11.1 releases

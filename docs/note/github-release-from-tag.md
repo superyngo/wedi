@@ -1,7 +1,7 @@
 # GitHub Release text from an annotated tag
 
 What goes wrong when a tag-triggered GitHub Actions workflow uses the tag's message as the
-Release text. Each lesson has a **Proposed** line until a skill takes it in,
+Release text, and when the tag is put on the wrong commit. Each lesson has a **Proposed** line until a skill takes it in,
 then an **Absorbed** line.
 
 ## Lessons
@@ -58,8 +58,23 @@ git tag -a <tag> --cleanup=whitespace -F <file>
 
 **Absorbed** 2026-12-23 → `git-workflow` 1.1.0, release step 5.
 
+### 4. Tag the release commit by its ID, after it exists, and check the version in that commit
+
+The commit of a version bump and the script that tags it were started together. The script stored
+`HEAD` before the commit had landed, then checked the commit subject with a second read of `HEAD`,
+which by then was the new commit. The check passed and the tag went on the parent. The published
+binaries of v0.11.0 reported `wedi 0.10.2`, and only a further release (v0.11.1) fixed that. The same
+release commit also left out `Cargo.lock`, which the build had rewritten (BACKLOG B49).
+
+So: tag in a step that starts after the commit has succeeded; read the commit ID once and check and
+tag that same ID; before tagging, require a clean tree and read the version from the commit itself
+(`git show <id>:Cargo.toml`, and the lockfile), not from the working tree.
+
+- Sent (2026-12-25) → git-workflow: in release mode R.5, commit and tag become separate steps, with a clean tree and the version read from the tagged commit, lockfile included
+
 ## Cases
 
 - 2026-12-23, wedi: the pages of v0.10.1 and v0.10.2 showed `chore: release vX.Y.Z` instead of the
   tag's notes. The cause was found in the log of the v0.10.2 run and repeated in a fresh clone
   (BACKLOG B36). The next release is the first real run of the fix.
+- 2026-12-23, wedi: lesson 4, the v0.11.0 tag (BACKLOG B49, commits `b8b34e7`, `82dd42f`, `1b8c352`).
