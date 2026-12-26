@@ -1,7 +1,7 @@
-<!-- repo-guides template instructions v8 @5.4.0 -->
+<!-- repo-guides template instructions v9 @5.6.1 -->
 # AGENTS — wedi
 
-Start at [CONTEXT.md](CONTEXT.md). Guide: repo-guides 5.4.0, Profile: dev.
+Start at [CONTEXT.md](CONTEXT.md). Guide: repo-guides 5.6.1, Profile: dev.
 Follow the conduct of that profile (`repo-guides` skill, references/profiles/dev.md).
 User-level instructions win a contradiction with this file, except for `conduct.no-destroy`,
 `conduct.no-secrets`, `conduct.backup-outside-git`, and `ops.remote-gate`: there the stricter applies.
@@ -23,6 +23,7 @@ User-level instructions win a contradiction with this file, except for `conduct.
 
 ## This repo
 
+- Host or cross-repo facts this repo lacks: `~/.config/repo-guides/index.md`, if it exists (`docs.host-index`).
 - Commands, code style, testing conventions, release steps and CI: [docs/reference/development.md](docs/reference/development.md). Architecture, key bindings and CLI flags: [docs/reference/](docs/reference/README.md).
 - Never write to stdout/stderr while the TUI is up (log with `debug_log!` or set a status-bar message), and run the CI commands locally before committing: [development.md](docs/reference/development.md).
 - A change to a key binding updates `src/help.rs`, [KEYMAP.md](docs/reference/KEYMAP.md), and the README list together.
