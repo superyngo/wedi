@@ -38,4 +38,4 @@ converted UTF-16 files (B39, `095dad1`).
 
 - [2026-12-19 code audit](../audit/2026-12-19-code-audit.md): N2 (lesson 1)
 - [2026-12-23 code audit](../audit/2026-12-23-code-audit.md): B39, B40
-- [Backlog, Done](../plan/BACKLOG.md): B26, B39, B40
+- Backlog, [Done](../plan/BACKLOG.md) or [its archive](../plan/BACKLOG-done.md): B26, B39, B40

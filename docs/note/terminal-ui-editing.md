@@ -47,4 +47,4 @@ alike by scrolling, drawing, cursor placement and paging (BACKLOG B38, `db69e93`
 
 - [2026-12-19 code audit](../audit/2026-12-19-code-audit.md): N1 (lesson 1)
 - [2026-12-23 code audit](../audit/2026-12-23-code-audit.md): B37, B38, B42, B44
-- [Backlog, Done](../plan/BACKLOG.md): B25, B33, B37, B38, B42, B44
+- Backlog, [Done](../plan/BACKLOG.md) or [its archive](../plan/BACKLOG-done.md): B25, B33, B37, B38, B42, B44
