@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 2026-12-30
 
+- docs: fix the README install and uninstall links: the scripts are `gpinstaller.ps1` and `gpinstaller.sh`
 - docs: update to repo-guides 5.13.0 (instructions v10: the pins name the pace the owner may set, `conduct.pace`; no new MUST; new SHOULD `docs.working-preferences`, `conduct.pace`)
 
 ### 2026-12-29
